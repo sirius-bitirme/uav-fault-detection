@@ -1,0 +1,38 @@
+Monitoring started. Recording file: C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_175637.csv  (Ctrl+C to stop)
+[     0 s] STARTING     HI 100.0  
+[     4 s] NORMAL       HI  98.2  
+[    30 s] NORMAL       HI 100.0  
+[    47 s] EARLY SUSPICION  watching: Battery internal resistance increase
+[    60 s] NORMAL       HI 100.0  
+[    90 s] NORMAL       HI 100.0  
+[   120 s] NORMAL       HI 100.0  
+[   150 s] NORMAL       HI 100.0  
+[   180 s] NORMAL       HI 100.0  
+[   210 s] NORMAL       HI 100.0  
+[   240 s] NORMAL       HI 100.0  
+[   270 s] NORMAL       HI 100.0  
+[   300 s] NORMAL       HI 100.0  
+[   330 s] NORMAL       HI 100.0  
+[   360 s] NORMAL       HI 100.0  
+[   390 s] NORMAL       HI 100.0  
+[   420 s] NORMAL       HI 100.0  
+[   450 s] NORMAL       HI 100.0  
+[   480 s] NORMAL       HI 100.0  
+[   510 s] NORMAL       HI 100.0  
+[   540 s] NORMAL       HI 100.0  
+[   570 s] NORMAL       HI 100.0  
+[   600 s] NORMAL       HI 100.0  
+[   630 s] NORMAL       HI 100.0  
+[   660 s] NORMAL       HI 100.0  
+[   690 s] NORMAL       HI 100.0  
+[   720 s] NORMAL       HI 100.0  
+[   750 s] NORMAL       HI 100.0  
+[   780 s] NORMAL       HI 100.0  
+[   810 s] NORMAL       HI 100.0  
+[   840 s] NORMAL       HI 100.0  
+[   870 s] NORMAL       HI 100.0  
+[   883 s] OUT_OF_RANGE HI    -   outside the training range, no decision is made
+[   883 s] ROOT CAUSE       Outside the training range (longest training flight with this initial voltage: 883 s), no decision is made.
+900 seconds recorded to C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_175637.csv. Damaged lines: 0
+Actual condition: Normal (there was no fault)
+Initial battery charge: 100%

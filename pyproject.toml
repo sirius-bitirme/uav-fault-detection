@@ -1,0 +1,11 @@
+[tool.ruff]
+line-length = 125
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "C90"]
+ignore = ["B905"]       # zip() without strict= is fine for sequences of equal length by construction
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

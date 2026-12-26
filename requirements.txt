@@ -1,0 +1,8 @@
+numpy>=1.24
+pandas>=2.0
+scikit-learn>=1.6
+scipy>=1.10
+joblib>=1.3
+pyserial>=3.5          # only needed to read from the real STM32 board
+# Optional: the full PCMCI+ algorithm; without it a simplified implementation is used.
+# tigramite>=5.2

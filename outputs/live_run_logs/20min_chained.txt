@@ -1,0 +1,62 @@
+Monitoring started. Recording file: C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_181012.csv  (Ctrl+C to stop)
+[     0 s] STARTING     HI 100.0  
+[     4 s] NORMAL       HI  88.4  
+[    30 s] NORMAL       HI 100.0  
+[    60 s] NORMAL       HI 100.0  
+[    90 s] NORMAL       HI 100.0  
+[   120 s] NORMAL       HI 100.0  
+[   150 s] NORMAL       HI 100.0  
+[   180 s] NORMAL       HI 100.0  
+[   210 s] NORMAL       HI 100.0  
+[   240 s] NORMAL       HI 100.0  
+[   261 s] EARLY SUSPICION  watching: Phase resistance asymmetry
+[   266 s] YELLOW       HI  98.1  Phase resistance asymmetry
+          possible risk: Torque ripple, overheating of a single phase, stress on the ESC
+          advice       : Measure the phase resistances with a multimeter, check the solder joints and cable connections
+[   270 s] YELLOW       HI  99.2  Phase resistance asymmetry
+[   300 s] YELLOW       HI  94.6  Phase resistance asymmetry
+[   317 s] RED          HI  86.2  Phase resistance asymmetry
+          possible risk: Torque ripple, overheating of a single phase, stress on the ESC
+          advice       : Measure the phase resistances with a multimeter, check the solder joints and cable connections
+[   330 s] RED          HI  85.1  Phase resistance asymmetry
+[   350 s] ROOT CAUSE       Single fault: Phase resistance asymmetry (P = 0.99).
+          advice       : fix the root cause first. Measure the phase resistances with a multimeter, check the solder joints and cable connections
+[   360 s] RED          HI  83.1  Phase resistance asymmetry
+[   390 s] RED          HI  79.7  Phase resistance asymmetry
+[   420 s] RED          HI  71.2  Phase resistance asymmetry
+[   420 s] EARLY SUSPICION  watching: Phase resistance asymmetry, Thermal stress in ESC and motor
+[   429 s] EARLY SUSPICION  watching: Phase resistance asymmetry, Thermal stress in ESC and motor, Propeller imbalance
+[   450 s] RED          HI  69.1  Phase resistance asymmetry
+[   454 s] EARLY SUSPICION  watching: Thermal stress in ESC and motor, Propeller imbalance
+[   480 s] RED          HI  65.1  Phase resistance asymmetry
+[   510 s] RED          HI  60.2  Phase resistance asymmetry
+[   540 s] RED          HI  57.8  Phase resistance asymmetry
+[   570 s] RED          HI  54.6  Phase resistance asymmetry
+[   600 s] RED          HI  50.2  Phase resistance asymmetry
+[   630 s] RED          HI  46.0  Phase resistance asymmetry
+[   660 s] RED          HI  41.7  Phase resistance asymmetry
+[   690 s] RED          HI  38.2  Phase resistance asymmetry
+[   720 s] RED          HI  34.0  Phase resistance asymmetry
+[   747 s] EARLY SUSPICION  watching: Propeller imbalance
+[   750 s] RED          HI  30.4  Phase resistance asymmetry
+[   751 s] ROOT CAUSE       Root cause: Phase resistance asymmetry (P = 1.00). Resulting faults: Thermal stress in ESC and motor (chain probability 0.80).
+          advice       : fix the root cause first. Measure the phase resistances with a multimeter, check the solder joints and cable connections
+[   780 s] RED          HI  26.9  Phase resistance asymmetry
+[   810 s] RED          HI  22.8  Phase resistance asymmetry
+[   840 s] RED          HI  20.0  Phase resistance asymmetry
+[   870 s] RED          HI  17.1  Phase resistance asymmetry
+[   883 s] ROOT CAUSE       Outside the training range (longest training flight with this initial voltage: 883 s), no decision is made.
+[   900 s] RED          HI    -   Phase resistance asymmetry
+[   930 s] RED          HI    -   Phase resistance asymmetry
+[   960 s] RED          HI    -   Phase resistance asymmetry
+[   990 s] RED          HI    -   Phase resistance asymmetry
+[  1020 s] RED          HI    -   Phase resistance asymmetry
+[  1050 s] RED          HI    -   Phase resistance asymmetry
+[  1080 s] RED          HI    -   Phase resistance asymmetry
+[  1110 s] RED          HI    -   Phase resistance asymmetry
+[  1140 s] RED          HI    -   Phase resistance asymmetry
+[  1170 s] RED          HI    -   Phase resistance asymmetry
+1200 seconds recorded to C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_181012.csv. Damaged lines: 0
+Actual condition: Phase resistance asymmetry, started at second 133
+Secondary fault: Thermal stress in ESC and motor, started at second 502 (root cause: Phase resistance asymmetry)
+Initial battery charge: 100%

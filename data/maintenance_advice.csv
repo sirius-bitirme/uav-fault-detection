@@ -1,0 +1,5 @@
+fault_code,risk,advice
+1,"Sudden voltage drop on the power line, unexpected loss of power","Measure the internal resistance of the battery, check the cell voltages and the connector"
+2,Shorter life of the motor winding insulation and the ESC,"Check the cooling, the load distribution and the ESC mounting"
+3,"Faster bearing wear, loosening of the mounting bolts","Balance or replace the propeller, check the motor mounting"
+4,"Torque ripple, overheating of a single phase, stress on the ESC","Measure the phase resistances with a multimeter, check the solder joints and cable connections"

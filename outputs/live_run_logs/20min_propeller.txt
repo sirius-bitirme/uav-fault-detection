@@ -1,0 +1,55 @@
+Monitoring started. Recording file: C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_180804.csv  (Ctrl+C to stop)
+[     0 s] STARTING     HI 100.0  
+[     4 s] NORMAL       HI  94.2  
+[    30 s] NORMAL       HI 100.0  
+[    60 s] NORMAL       HI 100.0  
+[    90 s] NORMAL       HI 100.0  
+[   120 s] NORMAL       HI 100.0  
+[   150 s] NORMAL       HI 100.0  
+[   180 s] NORMAL       HI 100.0  
+[   210 s] NORMAL       HI 100.0  
+[   240 s] NORMAL       HI 100.0  
+[   270 s] NORMAL       HI 100.0  
+[   300 s] NORMAL       HI 100.0  
+[   330 s] NORMAL       HI 100.0  
+[   338 s] YELLOW       HI  97.3  Propeller imbalance
+          possible risk: Faster bearing wear, loosening of the mounting bolts
+          advice       : Balance or replace the propeller, check the motor mounting
+[   344 s] EARLY SUSPICION  watching: Propeller imbalance
+[   360 s] YELLOW       HI  92.3  Propeller imbalance
+[   363 s] RED          HI  91.4  Propeller imbalance
+          possible risk: Faster bearing wear, loosening of the mounting bolts
+          advice       : Balance or replace the propeller, check the motor mounting
+[   390 s] RED          HI  92.9  Propeller imbalance
+[   420 s] RED          HI  78.7  Propeller imbalance
+[   426 s] ROOT CAUSE       Single fault: Propeller imbalance (P = 0.99).
+          advice       : fix the root cause first. Balance or replace the propeller, check the motor mounting
+[   450 s] RED          HI  71.5  Propeller imbalance
+[   480 s] RED          HI  63.1  Propeller imbalance
+[   510 s] RED          HI  59.7  Propeller imbalance
+[   540 s] RED          HI  52.8  Propeller imbalance
+[   570 s] RED          HI  50.3  Propeller imbalance
+[   600 s] RED          HI  47.0  Propeller imbalance
+[   630 s] RED          HI  42.1  Propeller imbalance
+[   660 s] RED          HI  39.2  Propeller imbalance
+[   690 s] RED          HI  38.0  Propeller imbalance
+[   720 s] RED          HI  34.4  Propeller imbalance
+[   750 s] RED          HI  31.3  Propeller imbalance
+[   780 s] RED          HI  28.9  Propeller imbalance
+[   810 s] RED          HI  27.8  Propeller imbalance
+[   840 s] RED          HI  25.8  Propeller imbalance
+[   870 s] RED          HI  21.5  Propeller imbalance
+[   884 s] ROOT CAUSE       Outside the training range (longest training flight with this initial voltage: 883 s), no decision is made.
+[   900 s] RED          HI    -   Propeller imbalance
+[   930 s] RED          HI    -   Propeller imbalance
+[   960 s] RED          HI    -   Propeller imbalance
+[   990 s] RED          HI    -   Propeller imbalance
+[  1020 s] RED          HI    -   Propeller imbalance
+[  1050 s] RED          HI    -   Propeller imbalance
+[  1080 s] RED          HI    -   Propeller imbalance
+[  1110 s] RED          HI    -   Propeller imbalance
+[  1140 s] RED          HI    -   Propeller imbalance
+[  1170 s] RED          HI    -   Propeller imbalance
+1200 seconds recorded to C:\Users\begum\OneDrive\Desktop\iha-ariza-tespit-web-15dk\recordings\flight_20261225_180804.csv. Damaged lines: 0
+Actual condition: Propeller imbalance, started at second 246
+Initial battery charge: 100%

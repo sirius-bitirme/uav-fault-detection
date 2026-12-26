@@ -1,0 +1,114 @@
+Faults read from the data: 1: Battery internal resistance increase, 2: Thermal stress in ESC and motor, 3: Propeller imbalance, 4: Phase resistance asymmetry
+Number of flights  training 83, calibration 29, test 29
+Training flight durations: 479 - 883 s. In longer flights no decision is made after second 883.
+Training initial voltages: 15.49 - 16.68 V. No decision is made for flights starting outside 15.44 - 16.73 V.
+HI limits  healthy = 29.2, severe = 47180.0
+Thresholds (chosen on the calibration set): 1: 0.42, 2: 0.47, 3: 0.45, 4: 0.40
+Root cause signatures extracted. Weight noise in healthy data (99.5th percentile): 1: 0.106, 2: 0.023, 3: 0.047, 4: 0.054
+Physical FDI baselines: current std 0.246 A, vibration 0.300 g, T_inf 45.1 C (std 0.83)
+
+=== Fault links learned from the data (DBN, Poisson test) ===
+  Battery internal resistance increase -> Thermal stress in ESC and motor      9 flights, p = 1.5e-05, rate x6, mean delay 197 s
+  Phase resistance asymmetry           -> Thermal stress in ESC and motor      9 flights, p = 2.9e-04, rate x4, mean delay 188 s
+  Propeller imbalance                  -> Thermal stress in ESC and motor      9 flights, p = 4.1e-03, rate x3, mean delay 222 s
+  Propeller imbalance                  -> Phase resistance asymmetry           9 flights, p = 4.2e-03, rate x3, mean delay 272 s
+  Thermal stress in ESC and motor      -> Phase resistance asymmetry           9 flights, p = 5.1e-03, rate x3, mean delay 192 s
+Learned indicator -> fault compatibility (q >= 0.1): R: [1], T: [2, 4], V: [3], D: [4]
+Fault -> FDI flag probabilities (R, T, V, D):
+  Battery internal resistance increase R: 0.37  T: 0.00  V: 0.00  D: 0.00
+  Thermal stress in ESC and motor      R: 0.00  T: 0.60  V: 0.00  D: 0.00
+  Propeller imbalance                  R: 0.00  T: 0.00  V: 0.47  D: 0.00
+  Phase resistance asymmetry           R: 0.00  T: 0.35  V: 0.09  D: 0.25
+
+=== Row-wise classification, every fault separately (locked test set) ===
+                                      precision    recall  f1-score   support
+
+Battery internal resistance increase      0.989     0.815     0.894      2660
+     Thermal stress in ESC and motor      0.952     0.897     0.924      4831
+                 Propeller imbalance      0.994     0.894     0.941      4343
+          Phase resistance asymmetry      0.913     0.845     0.878      4403
+
+                           micro avg      0.958     0.869     0.911     16237
+                           macro avg      0.962     0.863     0.909     16237
+                        weighted avg      0.959     0.869     0.911     16237
+                         samples avg      0.496     0.495     0.492     16237
+
+Healthy / faulty accuracy: 0.923
+Brier Battery internal resistance increase: 0.0215
+Brier Thermal stress in ESC and motor: 0.0296
+Brier Propeller imbalance: 0.0224
+Brier Phase resistance asymmetry: 0.0422
+Macro F1 95% confidence interval (flight bootstrap): 0.889 - 0.921
+
+=== Health index ===
+fault_name
+Battery internal resistance increase                                     83.2
+Battery internal resistance increase+Thermal stress in ESC and motor     33.3
+Normal                                                                  100.0
+Phase resistance asymmetry                                               72.2
+Phase resistance asymmetry+Thermal stress in ESC and motor               23.9
+Propeller imbalance                                                      66.3
+Propeller imbalance+Phase resistance asymmetry                           21.7
+Propeller imbalance+Thermal stress in ESC and motor                      20.2
+Thermal stress in ESC and motor                                          47.8
+Thermal stress in ESC and motor+Phase resistance asymmetry                9.7
+Spearman correlation of HI and time since fault onset: -0.81 (should be negative)
+
+=== Exponential thermal model: warning time before the limit ===
+Flight  13: first thermal warning at 639 s, 60 C exceeded at 710 s -> 71 s early
+Flight  19: first thermal warning at 719 s, 60 C exceeded at 798 s -> 79 s early
+Flight  25: first thermal warning at 279 s, 60 C exceeded at 392 s -> 113 s early
+Flight  28: first thermal warning at 259 s, 60 C exceeded at 426 s -> 167 s early
+Flight  31: first thermal warning at 569 s, 60 C exceeded at 627 s -> 58 s early
+Flight  54: first thermal warning at 499 s, 60 C exceeded at 538 s -> 39 s early
+Flight  62: first thermal warning at 639 s, 60 C exceeded at 706 s -> 67 s early
+Flight  68: first thermal warning at 439 s, 60 C exceeded at 486 s -> 47 s early
+Flight  85: first thermal warning at 629 s, 60 C exceeded at 693 s -> 64 s early
+Flight  97: first thermal warning at 409 s, 60 C exceeded at 510 s -> 101 s early
+Flight 106: first thermal warning at 399 s, 60 C exceeded at 495 s -> 96 s early
+Flight 128: first thermal warning at 459 s, 60 C exceeded at 588 s -> 129 s early
+Flight 130: first thermal warning at 539 s, 60 C exceeded at 579 s -> 40 s early
+Flight 131: first thermal warning at 709 s, 60 C exceeded at 782 s -> 73 s early
+
+=== Event-based results (faulty flights): did the first named alarm find the first fault? ===
+Flight  13 Propeller imbalance+Thermal stress in ESC and motor                  delay    78 s | correct | final state RED
+Flight  18 Propeller imbalance                                                  delay    77 s | correct | final state RED
+Flight  19 Battery internal resistance increase+Thermal stress in ESC and motor delay   153 s | correct | final state RED
+Flight  25 Thermal stress in ESC and motor+Phase resistance asymmetry           delay    19 s | correct | final state RED
+Flight  28 Thermal stress in ESC and motor+Phase resistance asymmetry           delay    59 s | correct | final state RED
+Flight  31 Phase resistance asymmetry+Thermal stress in ESC and motor           delay   130 s | correct | final state RED
+Flight  54 Battery internal resistance increase+Thermal stress in ESC and motor delay   137 s | correct | final state RED
+Flight  56 Propeller imbalance+Phase resistance asymmetry                       delay    52 s | correct | final state RED
+Flight  58 Propeller imbalance+Phase resistance asymmetry                       delay    83 s | correct | final state RED
+Flight  62 Propeller imbalance+Thermal stress in ESC and motor                  delay    88 s | correct | final state RED
+Flight  68 Phase resistance asymmetry+Thermal stress in ESC and motor           delay    62 s | correct | final state RED
+Flight  69 Phase resistance asymmetry                                           delay    40 s | correct | final state RED
+Flight  85 Phase resistance asymmetry+Thermal stress in ESC and motor           delay   130 s | correct | final state RED
+Flight  92 Propeller imbalance                                                  delay   151 s | correct | final state RED
+Flight  93 Propeller imbalance+Phase resistance asymmetry                       delay    30 s | correct | final state RED
+Flight  97 Thermal stress in ESC and motor+Phase resistance asymmetry           delay    58 s | wrong (Phase resistance asymmetry) | final state RED
+Flight 106 Thermal stress in ESC and motor                                      delay    26 s | wrong (Phase resistance asymmetry) | final state RED
+Flight 121 Battery internal resistance increase                                 delay   156 s | correct | final state RED
+Flight 127 Phase resistance asymmetry                                           delay   149 s | correct | final state RED
+Flight 128 Thermal stress in ESC and motor                                      delay    29 s | wrong (Phase resistance asymmetry) | final state RED
+Flight 130 Propeller imbalance+Thermal stress in ESC and motor                  delay    94 s | correct | final state RED
+Flight 131 Battery internal resistance increase+Thermal stress in ESC and motor delay   188 s | correct | final state RED
+Flight 134 Battery internal resistance increase                                 delay    94 s | correct | final state RED
+
+False alarms: 0 events / 2.25 hours of healthy data, 95% upper limit approx. 1.33/hour
+
+=== F04 synthetic freeze test ===
+False INVALID rows in the original test data: 0
+temperature_C detected 6/6, delay 4 s
+vibration_g   detected 6/6, delay 4 s
+current_A     detected 6/6, delay 4 s
+voltage_V     detected 6/6, delay 4 s
+sound_dB      detected 6/6, delay 4 s
+timestamp     detected 6/6, delay 1 s
+
+=== Most important features per fault ===
+Battery internal resistance increase: [('r_voltage_V_mean', 0.255), ('voltage_V_std', 0.076), ('r_current_A_mean', 0.074), ('temperature_C_mean', 0.07), ('r_voltage_V_std', 0.069)]
+Thermal stress in ESC and motor: [('r_temperature_C_mean', 0.28), ('temperature_C_mean', 0.147), ('r_current_A_mean', 0.113), ('r_temperature_C_std', 0.071), ('r_voltage_V_mean', 0.068)]
+Propeller imbalance: [('vibration_g_mean', 0.241), ('r_vibration_g_mean', 0.206), ('r_sound_dB_mean', 0.089), ('sound_dB_mean', 0.085), ('r_temperature_C_mean', 0.054)]
+Phase resistance asymmetry: [('r_temperature_C_mean', 0.224), ('r_vibration_g_mean', 0.116), ('vibration_g_mean', 0.108), ('temperature_C_mean', 0.079), ('r_sound_dB_mean', 0.057)]
+Model version 20261226_165448 saved (macro F1 0.909).
