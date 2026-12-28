@@ -28,15 +28,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-import numpy as np
 import pandas as pd
 
-from fault_detection.alarm import INVALID, LOCKED_BY_TEMPERATURE, OUT_OF_RANGE, load_maintenance_advice
+from fault_detection.alarm import LOCKED_BY_TEMPERATURE, OUT_OF_RANGE, load_maintenance_advice
 from fault_detection.dataset import SENSORS
 from fault_detection.live_monitor import LiveMonitor
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.paths import PROJECT_ROOT, RECORDINGS_DIR
-from fault_detection.sensor_freeze import FREEZE_TOLERANCE, FREEZE_WINDOW_S
+from fault_detection.sensor_freeze import TIME_CHANNEL
 from fault_detection.thermal import T_LIMIT_C
 from fault_detection.virtual_sensor import FAULT_NAMES, RANDOM, VirtualSensor
 from monitor import file_lines, serial_lines
@@ -57,8 +56,10 @@ def browser_row(monitor: LiveMonitor, row: dict) -> dict:
         result["hi"] = float(row["HI"])
         result["p"] = [float(row[f"P_{code}"]) for code in monitor.bundle.fault_codes]
         result |= _root_cause(monitor, row)
-    if row["state"] == INVALID:
-        result["frozen"] = _frozen_channels(monitor)
+    if monitor.freeze.frozen:                        # independent of the alarm state
+        result["frozen"] = [CLOCK if channel == TIME_CHANNEL else channel for channel in monitor.freeze.frozen]
+        result["since"] = list(monitor.freeze.frozen.values())
+        result["blind"] = monitor.not_judged()
     reason = _reason(monitor, row)
     if reason:
         result["why"] = reason
@@ -90,13 +91,6 @@ def _root_cause(monitor: LiveMonitor, row: dict) -> dict:
     elif row.get("root_explanation") and not row.get("unknown"):
         result["unlinked"] = True                    # several faults, but no reliable chain
     return result
-
-
-def _frozen_channels(monitor: LiveMonitor) -> list[str]:
-    window = np.array(monitor.freeze_window)
-    is_frozen = np.ptp(window, axis=0) < FREEZE_TOLERANCE if len(window) == FREEZE_WINDOW_S else [False] * len(SENSORS)
-    # INVALID without a frozen channel means that the board clock stopped.
-    return [sensor for sensor, frozen in zip(SENSORS, is_frozen) if frozen] or [CLOCK]
 
 
 def _reason(monitor: LiveMonitor, row: dict) -> str:

@@ -1,33 +1,133 @@
 """
 Step 4: frozen sensors (F04), a rule rather than a model.
 
-A frozen sensor is defined exactly, so there is nothing to learn:
-- frozen channel : the value did not change at all in the last FREEZE_WINDOW_S seconds
-- frozen clock   : the timestamp did not advance
-Either one makes the row INVALID. The rule runs before the models, because a model fed with frozen
-data produces meaningless results.
+A frozen sensor keeps repeating its last value, while a healthy one always shows some noise:
+- frozen channel : the value varied by less than half a resolution step during the freeze window
+- frozen clock   : the timestamp did not advance, so the whole packet is old
+
+How long is long enough?
+A healthy sensor can repeat a value by chance, and more easily if its resolution is coarse compared
+to its noise (sound: 0.1 dB steps, 0.6 dB noise). For Gaussian noise the probability that n readings
+in a row are equal is about q^(n-1) / sqrt(n) with q = step / (noise * sqrt(2 pi)). The window of every
+sensor is the smallest n that keeps false alarms below MAX_FALSE_ALARMS_PER_HOUR. Noise and step are
+measured on healthy flights and stored in data/freeze_limits.json, so the trained models are not
+involved. train.py refreshes the file; without training: python -m fault_detection.sensor_freeze
 
 Real freezes are never provoked in flight; inject_freeze() creates them in a copy of a recording.
 """
 
+import json
+from collections import deque
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 
-from fault_detection.dataset import SENSORS
+from fault_detection.dataset import SENSORS, WINDOW_S, load_dataset, split_by_flight
+from fault_detection.paths import DATASET_PATH, FREEZE_LIMITS_PATH
 
-FREEZE_WINDOW_S = 5
-FREEZE_TOLERANCE = 1e-9
+MAX_FALSE_ALARMS_PER_HOUR = 1e-3    # per sensor
+MIN_FREEZE_WINDOW_S = 3
 TIME_CHANNEL = "timestamp"      # freezing this "channel" repeats the last packet, clock included
 
 
-def freeze_flags(df: pd.DataFrame) -> pd.DataFrame:
+# ---------------------------------------------------------------- limits measured on healthy flights
+@dataclass(frozen=True)
+class FreezeLimit:
+    noise: float            # standard deviation from second to second in healthy flights
+    step: float             # resolution: the smallest difference between two readings
+    window_s: int           # this many unchanged readings mean "frozen"
+
+    @property
+    def tolerance(self) -> float:
+        """Readings closer together than this are the same reading."""
+        return self.step / 2
+
+
+def false_alarms_per_hour(noise: float, step: float, window_s: int) -> float:
+    """How often a healthy sensor shows window_s equal readings in a row by chance (one reading per second)."""
+    same = min(step / (noise * np.sqrt(2 * np.pi)), 1.0)
+    return float(3600 * same ** (window_s - 1) / np.sqrt(window_s))
+
+
+def measure_freeze_limits(healthy_rows: pd.DataFrame) -> dict[str, FreezeLimit]:
+    limits = {}
+    for sensor in SENSORS:
+        # Differences remove slow trends such as heating and battery discharge.
+        noise = float(healthy_rows.groupby("flight_id")[sensor].diff().std() / np.sqrt(2))
+        step = float(np.diff(np.unique(healthy_rows[sensor].round(6))).min().round(6))
+        window = next((n for n in range(MIN_FREEZE_WINDOW_S, WINDOW_S)
+                       if false_alarms_per_hour(noise, step, n) <= MAX_FALSE_ALARMS_PER_HOUR), WINDOW_S)
+        limits[sensor] = FreezeLimit(round(noise, 5), step, window)
+    return limits
+
+
+def save_freeze_limits(df: pd.DataFrame, path: Path = FREEZE_LIMITS_PATH) -> dict[str, FreezeLimit]:
+    """Measure on the healthy rows of the training and calibration flights; the test set stays untouched."""
+    _, _, test_ids = split_by_flight(df)
+    limits = measure_freeze_limits(df[(df["healthy"] == 1) & ~df["flight_id"].isin(test_ids)])
+    path.write_text(json.dumps({sensor: asdict(limit) for sensor, limit in limits.items()}, indent=2) + "\n",
+                    encoding="utf-8")
+    load_freeze_limits.cache_clear()
+    return limits
+
+
+@lru_cache
+def load_freeze_limits(path: Path = FREEZE_LIMITS_PATH) -> dict[str, FreezeLimit]:
+    if not path.exists():
+        raise SystemExit(f"{path} not found. Create it first: python -m fault_detection.sensor_freeze")
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    return {sensor: FreezeLimit(**stored[sensor]) for sensor in SENSORS}
+
+
+# ---------------------------------------------------------------- live
+class FreezeDetector:
+    """
+    Call step() once per line. `frozen` maps every frozen channel to the second it froze.
+
+    A sensor is released only after WINDOW_S readings without a freeze: until then the feature
+    window still contains frozen values. This also keeps a stuttering sensor from toggling the warning.
+    """
+
+    def __init__(self, limits: dict[str, FreezeLimit] | None = None):
+        self.limits = limits or load_freeze_limits()
+        self.history = {sensor: deque(maxlen=limit.window_s) for sensor, limit in self.limits.items()}
+        self.times = deque(maxlen=max(limit.window_s for limit in self.limits.values()))
+        self.readings_since_freeze: dict[str, int] = {}
+        self.frozen: dict[str, float] = {}
+
+    def step(self, t: float, values: list[float], is_clock_frozen: bool) -> dict[str, float]:
+        if is_clock_frozen:                 # an old packet says nothing new about the sensors
+            self.frozen.setdefault(TIME_CHANNEL, t)
+            return self.frozen
+        self.frozen.pop(TIME_CHANNEL, None)
+        self.times.append(t)
+        for sensor, value in zip(SENSORS, values):
+            history, limit = self.history[sensor], self.limits[sensor]
+            history.append(value)
+            if len(history) == limit.window_s and max(history) - min(history) < limit.tolerance:
+                self.frozen.setdefault(sensor, self.times[-limit.window_s])
+                self.readings_since_freeze[sensor] = 0
+            elif sensor in self.frozen:
+                self.readings_since_freeze[sensor] += 1
+                if self.readings_since_freeze[sensor] >= WINDOW_S:
+                    del self.frozen[sensor]
+        return self.frozen
+
+
+# ---------------------------------------------------------------- recorded flights
+def freeze_flags(df: pd.DataFrame, limits: dict[str, FreezeLimit] | None = None) -> pd.DataFrame:
     """Per-row flags: one per channel, one for the clock, and "invalid" for any of them."""
+    limits = limits or load_freeze_limits()
     flights = df.groupby("flight_id")
-    # max - min instead of std: the rolling std in pandas is not exactly zero for constant values
-    # such as 15 V, while max and min are exact.
-    window = flights[SENSORS].rolling(FREEZE_WINDOW_S, min_periods=FREEZE_WINDOW_S)
-    spread = (window.max() - window.min()).reset_index(level=0, drop=True)
-    flags = spread < FREEZE_TOLERANCE
-    flags.columns = [f"frozen_{sensor}" for sensor in SENSORS]
+    flags = pd.DataFrame(index=df.index)
+    for sensor, limit in limits.items():
+        # max - min instead of std: the rolling std in pandas is not exactly zero for constant values
+        # such as 15 V, while max and min are exact.
+        window = flights[sensor].rolling(limit.window_s, min_periods=limit.window_s)
+        flags[f"frozen_{sensor}"] = (window.max() - window.min()).reset_index(level=0, drop=True) < limit.tolerance
     flags["clock_frozen"] = flights["timestamp"].diff().dt.total_seconds() <= 0
     flags["invalid"] = flags.any(axis=1)
     return flags
@@ -44,3 +144,10 @@ def inject_freeze(flight: pd.DataFrame, channel: str, start_s: float) -> tuple[p
     else:
         frozen.loc[start:, channel] = frozen.loc[start, channel]
     return frozen, start
+
+
+if __name__ == "__main__":
+    for name, measured in save_freeze_limits(load_dataset(DATASET_PATH)).items():
+        rate = false_alarms_per_hour(measured.noise, measured.step, measured.window_s)
+        print(f"{name:14s} noise {measured.noise:.4f}, step {measured.step:g}, window {measured.window_s} s, "
+              f"expected false alarms {rate:.1e}/h")

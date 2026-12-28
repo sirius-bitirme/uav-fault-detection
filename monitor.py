@@ -49,12 +49,24 @@ class ConsoleDisplay:
         self.last_alarm = None
         self.last_texts = {"mismatch": "", "early_suspicion": ""}
         self.last_root_cause = None
+        self.last_frozen = ""
 
     def show(self, row: dict) -> None:
+        self._show_frozen_sensors(row)
         self._show_status(row)
         self._show_change(row, "mismatch", "MISMATCH         ")
         self._show_change(row, "early_suspicion", "EARLY SUSPICION  watching: ")
         self._show_root_cause(row)
+
+    def _show_frozen_sensors(self, row: dict) -> None:
+        """Independent of the alarm state, so a locked RED alarm cannot hide it. Repeated with the status line."""
+        frozen, is_status_time = row["frozen_sensors"], int(row["t_s"]) % STATUS_INTERVAL_S == 0
+        if frozen and (frozen != self.last_frozen or is_status_time):
+            print(f"[{row['t_s']:6.0f} s] {row['sensor_warning']}")
+        for channel in filter(None, self.last_frozen.split(", ")):
+            if channel not in frozen.split(", "):
+                print(f"[{row['t_s']:6.0f} s] SENSOR RECOVERED: {channel}")
+        self.last_frozen = frozen
 
     def _show_status(self, row: dict) -> None:
         state, code = alarm = row["state"], row["fault_code"]

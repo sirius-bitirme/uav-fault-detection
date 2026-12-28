@@ -56,7 +56,7 @@ from fault_detection.paths import APPROVED_RECORDS_PATH, DATASET_PATH, MODEL_PAT
 from fault_detection.physical_fdi import FLAGS, PhysicalFDI
 from fault_detection.regression import RESIDUAL_COLUMNS, HealthyRegression, out_of_fold_residuals
 from fault_detection.root_cause import RootCauseModel
-from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze
+from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze, save_freeze_limits
 from fault_detection.text_report import TextReport
 from fault_detection.thermal import T_LIMIT_C, thermal_warning_rows
 
@@ -367,6 +367,7 @@ def main() -> None:
     OUTPUT_DIR.mkdir(exist_ok=True)
     report = TextReport()
     df = keep_approved_flights(load_dataset(args.dataset), report)
+    save_freeze_limits(df)
     bundle, test = train(df, report)
     results, macro_f1 = evaluate(bundle, test, report)
     bundle.dataset, bundle.macro_f1 = str(args.dataset), round(float(macro_f1), 4)

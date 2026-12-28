@@ -61,6 +61,22 @@ def test_only_physical_rules_apply_outside_the_training_range(machine):
     assert machine.step_out_of_range(30.0, is_invalid=False) == (RED, 0)
 
 
+def test_frozen_sensor_replaces_normal_but_no_alarm(machine):
+    def step(probabilities, hi=80.0):
+        return machine.step(np.array(probabilities), hi, 30.0, False, False, has_frozen_sensor=True)
+    assert step([0.0, 0.0], hi=100.0) == (INVALID, 0)
+    assert [step([0.9, np.nan]) for _ in range(5)][-1] == (YELLOW, 1)
+    assert [step([0.9, np.nan]) for _ in range(25)][-1] == (RED, 1)
+
+
+def test_alarm_of_a_fault_that_cannot_be_judged_is_neither_cleared_nor_locked(machine):
+    run(machine, 5, (0.9, 0.0), hi=80)
+    for _ in range(60):
+        decision = machine.step(np.array([np.nan, 0.0]), 100.0, 30.0, False, False, has_frozen_sensor=True)
+    assert decision == (YELLOW, 1)
+    assert run(machine, 10) == (NORMAL, 0)
+
+
 def test_missing_advice_file_means_no_advice(monkeypatch, tmp_path):
     assert set(alarm.load_maintenance_advice()) == {1, 2, 3, 4}
     monkeypatch.setattr(alarm, "MAINTENANCE_ADVICE_PATH", tmp_path / "missing.csv")

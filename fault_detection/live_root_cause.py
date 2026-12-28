@@ -24,6 +24,7 @@ from fault_detection.root_cause import (
     find_mismatches,
     sensor_contributions,
 )
+from fault_detection.sensor_mask import SensorMask
 
 RULE_REFRESH_S = 10             # the rule-based chain is expensive, so it is not updated every second
 DBN_ACTIVE_PROBABILITY = 0.9
@@ -66,15 +67,28 @@ class LiveRootCause:
         self.steps_present = np.zeros(n)
         self.dbn_active: list[int] = []
 
-    def step(self, t: float, standardized: np.ndarray, measured: np.ndarray, residual: np.ndarray) -> dict:
+    def step(self, t: float, standardized: np.ndarray, measured: np.ndarray, residual: np.ndarray,
+             mask: SensorMask | None = None) -> dict:
         """
         standardized: (1, features) residual features; measured and residual: one value per sensor.
+        mask: set while a sensor is frozen; its values (NaN in measured and residual) are not used.
         Returns the columns that are added to the flight recording.
         """
-        weights = self.model.weights(standardized)
+        if mask is None:
+            is_judged = np.ones(len(self.model.fault_codes), bool)
+            weights = self.model.weights(standardized)
+            explained = float(self.model.explained_ratio(standardized, weights)[0])
+        else:
+            is_judged = mask.is_judged
+            weights = mask.weights(standardized)
+            explained = mask.explained_ratio(standardized, weights)
+            standardized = mask.healthy_guess(standardized)
+            # Faults that cannot be judged keep their last weight. Without any evidence the Bayesian
+            # network would slowly drift towards "present" or forget a fault it already knew.
+            if self.weights:
+                weights = np.where(is_judged, weights, self.weights[-1])
         contributions = sensor_contributions(standardized, self.health_index)[0]
         is_anomaly = bool(self.health_index.is_anomaly(standardized)[0])
-        explained = float(self.model.explained_ratio(standardized, weights)[0])
         weights = weights[0]
         self.times.append(t)
         self.weights.append(weights)
@@ -87,7 +101,7 @@ class LiveRootCause:
         median_explained = float(np.median(self.recent_explained)) if self.recent_explained else 1.0
         is_unexplained = self._update_unknown(t, median_explained)
         is_unknown = self.unknown_since is not None and is_unexplained
-        self._update_cusum(t, weights, is_unexplained)
+        self._update_cusum(t, weights, is_unexplained, is_judged)
         self._update_rules(t)
         self._update_dbn(t, weights)
         mismatches = [] if is_unknown else self._mismatches(t)
@@ -140,10 +154,12 @@ class LiveRootCause:
             self.unknown_since = t - UNKNOWN_PERSISTENCE_S + 1
         return is_unexplained
 
-    def _update_cusum(self, t: float, weights: np.ndarray, is_unexplained: bool) -> None:
+    def _update_cusum(self, t: float, weights: np.ndarray, is_unexplained: bool, is_judged: np.ndarray) -> None:
         mean_weights = np.mean(self.recent_weights, axis=0)
-        self.cusum = np.maximum(0.0, self.cusum + weights - self.model.cusum_drift)
+        self.cusum = np.where(is_judged, np.maximum(0.0, self.cusum + weights - self.model.cusum_drift), self.cusum)
         for i, code in enumerate(self.model.fault_codes):
+            if not is_judged[i]:
+                continue
             if self.cusum[i] == 0.0:
                 self.cusum_zero_time[i] = t
             elif self.cusum[i] > CUSUM_LIMIT:
