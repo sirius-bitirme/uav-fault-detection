@@ -32,10 +32,10 @@ import pandas as pd
 
 from fault_detection.alarm import LOCKED_BY_TEMPERATURE, OUT_OF_RANGE, load_maintenance_advice
 from fault_detection.dataset import SENSORS
-from fault_detection.live_monitor import LiveMonitor
+from fault_detection.live_monitor import LiveMonitor, parse_line
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.paths import PROJECT_ROOT, RECORDINGS_DIR
-from fault_detection.sensor_freeze import TIME_CHANNEL
+from fault_detection.sensor_freeze import TIME_CHANNEL, load_freeze_limits
 from fault_detection.thermal import T_LIMIT_C
 from fault_detection.virtual_sensor import FAULT_NAMES, RANDOM, VirtualSensor
 from monitor import file_lines, serial_lines
@@ -127,7 +127,8 @@ class Flight(threading.Thread):
         self.source = options.get("source", "virtual")
         self.speed = float(options.get("speed", 1))
         self.sensor: VirtualSensor | None = None
-        self.duration_s: int | None = None
+        self.duration_s: int | None = None          # total length; unknown while the board is flying
+        self.recorded_truth: dict | None = None     # ground truth stored in a replayed simulation
         self.lines = self._open_source(options)
         self.monitor = LiveMonitor(bundle)
         self.rows: list[dict] = []                  # for the page
@@ -142,8 +143,10 @@ class Flight(threading.Thread):
         if self.source == "virtual":
             fault = options.get("fault", RANDOM)
             charge = options.get("charge", 1.0)
+            freeze_at = options.get("freezeAt")
             self.sensor = VirtualSensor(
                 RANDOM if fault == RANDOM else int(fault), freeze_channel=options.get("freeze") or None,
+                freeze_start_s=int(freeze_at) if options.get("freeze") and freeze_at not in (None, "") else None,
                 secondary_fault=int(options.get("secondary") or 0),
                 initial_charge=RANDOM if charge == RANDOM else float(charge))
             self.duration_s = self.sensor.duration_s
@@ -153,7 +156,8 @@ class Flight(threading.Thread):
             if name not in recording_names():       # only files that really are in recordings/
                 raise ValueError(f"{name} is not in the recordings folder")
             lines = recording_lines(RECORDINGS_DIR / name)
-            self.duration_s = len(lines)
+            self.duration_s = recorded_duration(lines)
+            self.recorded_truth = recorded_truth(RECORDINGS_DIR / name)
             return iter(lines)
         if self.source == "serial":
             self.speed = 0                          # the board sets the pace
@@ -177,15 +181,22 @@ class Flight(threading.Thread):
         except Exception as error:                  # shown on the page, e.g. a wrong serial port
             self.error = f"{type(error).__name__}: {error}"
         finally:
+            if self.source != "file" and self.recording:        # stopped early, or a real flight
+                self.duration_s = self._elapsed_s()
             self._save_recording()
             self.is_running = False
+
+    def _elapsed_s(self) -> int:
+        """Seconds flown so far; a frozen board clock does not advance, so the rows count as well."""
+        return max(len(self.recording), round(self.recording[-1]["t_s"]) + 1)
 
     def _save_recording(self) -> None:
         if self.source == "file" or not self.recording:
             return
         RECORDINGS_DIR.mkdir(exist_ok=True)
         self.recording_name = f"flight_{datetime.now():%Y%m%d_%H%M%S}.csv"
-        pd.DataFrame(self.recording).to_csv(RECORDINGS_DIR / self.recording_name, index=False)
+        truth = self.sensor.truth_columns() if self.sensor else {}
+        pd.DataFrame(self.recording).assign(**truth).to_csv(RECORDINGS_DIR / self.recording_name, index=False)
 
     def stop(self) -> None:
         self.stop_requested.set()
@@ -193,12 +204,13 @@ class Flight(threading.Thread):
 
     def truth(self) -> dict | None:
         """The answer of the simulator. Sent only after the flight, so it cannot influence anyone."""
-        if self.sensor is None or self.is_running:
+        truth = parse_truth(self.sensor.truth_columns()) if self.sensor else self.recorded_truth
+        if truth is None or self.is_running or not self.recording:
             return None
-        return {"onsets": [[code, round(start)] for code, start in self.sensor.onsets().items()],
-                "freeze": [self.sensor.freeze_channel, self.sensor.freeze_start_s]
-                if self.sensor.freeze_channel else None,
-                "charge": round(self.sensor.initial_charge, 2)}
+        end = self._elapsed_s() - 1                 # what would have come after an early stop never happened
+        freeze = truth["freeze"]
+        return {**truth, "onsets": [onset for onset in truth["onsets"] if onset[1] <= end],
+                "freeze": freeze if freeze and freeze[1] <= end else None}
 
     def status(self, since: int) -> dict:
         is_running = self.is_running                # read before the rows, or the last ones could be missed
@@ -227,6 +239,29 @@ def recording_lines(path: Path) -> list[str]:
             for t, *values in df[["t_s", *SENSORS]].itertuples(index=False)]
 
 
+def recorded_duration(lines: list[str]) -> int:
+    """
+    Length of a recording in seconds. The timestamps count, because lines can be missing; but if the
+    board clock froze there are more lines (one per second) than seconds.
+    """
+    times = [parsed[0] for parsed in map(parse_line, lines) if parsed]
+    return max(len(lines), round((max(times) - times[0]) / 1e6) + 1) if times else len(lines)
+
+
+def parse_truth(columns: dict) -> dict:
+    """VirtualSensor.truth_columns() in the form the page needs."""
+    faults, channel = columns["sim_faults"], columns["sim_freeze_sensor"]
+    return {"onsets": [[int(part) for part in fault.split(":")] for fault in faults.split(";")] if faults else [],
+            "freeze": [channel, int(columns["sim_freeze_s"])] if channel else None,
+            "charge": float(columns["sim_charge"]), "seed": int(columns["sim_seed"])}
+
+
+def recorded_truth(path: Path) -> dict | None:
+    """Ground truth of a recorded simulation; None for real flights and older recordings."""
+    first = pd.read_csv(path, nrows=1, keep_default_na=False)
+    return parse_truth(first.iloc[0].to_dict()) if len(first) and "sim_faults" in first else None
+
+
 # ---------------------------------------------------------------- web server
 class Dashboard:
     """State shared by all requests: the models and the current flight."""
@@ -247,6 +282,9 @@ class Dashboard:
             "advice": {code: {"risk": risk, "advice": advice}
                        for code, (risk, advice) in load_maintenance_advice().items()},
             "recordings": recording_names(),
+            # Unchanged readings that are needed before a freeze can be recognised.
+            "freezeWindow": {**{sensor: limit.window_s for sensor, limit in load_freeze_limits().items()},
+                             TIME_CHANNEL: 2},
         }
 
     def start(self, options: dict) -> dict:

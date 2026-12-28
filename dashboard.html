@@ -147,6 +147,7 @@ dialog fieldset{border:0;padding:0;margin:0}.two{display:grid;grid-template-colu
       <label><span data-i="charge"></span><select id="charge"><option value="1">100%</option><option value="0.8">80%</option><option value="0.6">60%</option><option value="random" data-i="random"></option></select></label>
       <label><span data-i="freeze"></span><select id="freeze"></select></label>
     </div>
+    <label><span data-i="freezeAt"></span><input id="freezeAt" type="number" min="0" step="1" inputmode="numeric"></label>
   </fieldset>
   <fieldset data-for="file"><label><span data-i="recording"></span><select id="file"></select></label></fieldset>
   <fieldset data-for="serial"><label><span data-i="port"></span><input id="port" value="COM3"></label></fieldset>
@@ -169,11 +170,11 @@ const TR_FAULTS = {
 }
 const TEXT = {
   tr: {
-    title: 'İHA durum izleme', stop: 'Durdur', newFlight: 'Yeni uçuş', toEnd: 'Sona git', hi: 'sağlık puanı', time: 'uçuş süresi', battery: 'batarya',
+    title: 'İHA durum izleme', stop: 'Durdur', newFlight: 'Yeni uçuş', toEnd: 'Sona git', hi: 'sağlık puanı', time: 'geçen süre', battery: 'batarya',
     health: 'Sağlık puanı', measured: 'ölçülen', average: '10 s ortalama', range: 'sağlıklı aralık', outside: 'aralık dışı', all: 'Tüm uçuş', m5: 'Son 5 dk', m1: 'Son 1 dk', enlarge: n => `${n} grafiğini büyüt`, state: 'Durum',
     faults: 'Arıza olasılıkları', faultNote: 'Dikey çizgi: alarm eşiği', rootCause: 'Kök neden', events: 'Olaylar', back: 'Son ana dön',
     source: 'Veri nereden gelsin?', srcVirtual: 'Simülasyon', srcFile: 'Kayıtlı uçuş', srcSerial: 'Dron (STM32, seri port)', fault: 'Arıza', secondary: 'Bu arızanın tetiklediği arıza',
-    charge: 'Batarya doluluğu', freeze: 'Donan sensör (300. sn)', recording: 'Kayıt', port: 'Seri port', speed: 'Hız', random: 'Rastgele', cancel: 'Vazgeç', start: 'Uçuşu başlat',
+    charge: 'Batarya doluluğu', freeze: 'Donan sensör', freezeAt: 'Donma saniyesi (boş: rastgele)', recording: 'Kayıt', port: 'Seri port', speed: 'Hız', random: 'Rastgele', cancel: 'Vazgeç', start: 'Uçuşu başlat',
     none: 'Yok', hidden: 'Rastgele, uçuş bitince açıklansın', healthy: 'Arıza yok', play: 'Oynat', pause: 'Duraklat', again: 'Baştan oynat',
     sensorNames: ['Sıcaklık', 'Titreşim', 'Akım', 'Gerilim', 'Ses'], clockName: 'Saat', hot: 'en çok sapan', normalWas: v => `beklenen ${v}`, frozenTag: 'dondu', limit: 'sınır',
     idle: 'Uçuş yok', idleSay: 'İzlemeye başlamak için “Yeni uçuş” düğmesine bas.', loading: 'Uçuş yükleniyor',
@@ -191,15 +192,15 @@ const TEXT = {
     running: 'Canlı', simulated: 'Simülasyon', waiting: 'Veri gelmiyor', lostSay: 'Seri port açık ama kart satır göndermiyor. STM32’yi ve kabloyu kontrol et.', lostWhy: e => `Veri kaynağı açılamadı ya da koptu (${e}). Bağlantıyı kontrol edip yeni uçuş başlat.`, lastKnown: h => `Son bilinen durum: ${h}.`, finished: 'Uçuş bitti', damaged: n => `Bozuk satır: ${n}.`, saved: f => `Kayıt: recordings/${f}.`,
     foot: { live: '', replay: 'Uçuşlar simülasyondur, gerçek drondan alınmadı. Ekrandaki kararları eğitilmiş model verdi.' }, offline: 'Sunucuya ulaşılamıyor. dashboard.py çalışıyor mu?',
     truthHead: 'Uçuş bitti.', truthNone: 'Gerçekte arıza yoktu.', truthFault: (f, t) => `Gerçekte ${t}. saniyede başladı: ${f}.`, truthThen: (f, t) => `${t}. saniyede ardından geldi: ${f}.`, truthFreeze: (s, t) => `${s} ${t}. saniyede dondu.`,
-    truthDelay: d => `Model ${d} saniye sonra uyardı.`, truthMiss: 'Model uyarmadı.', truthRight: 'Arızayı doğru buldu.', truthWrong: 'Arızayı yanlış buldu.', truthRightRoot: 'Kök nedeni doğru buldu.', truthWrongRoot: 'Kök nedeni yanlış buldu.', truthSeen: d => `Model ${d} saniye sonra fark etti.`, truthUnseen: 'Model fark etmedi.', truthNoFalse: 'Yanlış arıza alarmı vermedi.', truthNoRoot: 'Kök neden kesinleşmedi.', truthQuiet: 'Model hiç alarm vermedi.', truthFalse: 'Model yanlış alarm verdi.', truthUnknown: 'Model bunu bilmiyordu ve “bilinmeyen” dedi.',
+    truthDelay: d => `Model ${d} saniye sonra uyardı.`, truthMiss: 'Model uyarmadı.', truthRight: 'Arızayı doğru buldu.', truthWrong: 'Arızayı yanlış buldu.', truthRightRoot: 'Kök nedeni doğru buldu.', truthWrongRoot: 'Kök nedeni yanlış buldu.', truthSeen: d => `Model ${d} saniye sonra fark etti.`, truthUnseen: 'Model fark etmedi.', truthTooLate: 'Uçuş, donma anlaşılamadan bitti.', truthNoFalse: 'Yanlış arıza alarmı vermedi.', truthNoRoot: 'Kök neden kesinleşmedi.', truthQuiet: 'Model hiç alarm vermedi.', truthFalse: 'Model yanlış alarm verdi.', truthUnknown: 'Model bunu bilmiyordu ve “bilinmeyen” dedi.',
     scenarios: { healthy: 'Sağlıklı uçuş', propeller: 'Pervane arızası', chain: 'Zincir: faz, sonra termal', battery: 'Batarya arızası', thermal: 'Termal zorlanma', frozen: 'Donan akım sensörü', unseen: 'Bilinmeyen arıza' },
   },
   en: {
-    title: 'UAV condition monitoring', stop: 'Stop', newFlight: 'New flight', toEnd: 'Go to end', hi: 'health index', time: 'flight time', battery: 'battery',
+    title: 'UAV condition monitoring', stop: 'Stop', newFlight: 'New flight', toEnd: 'Go to end', hi: 'health index', time: 'elapsed time', battery: 'battery',
     health: 'Health index', measured: 'measured', average: '10 s average', range: 'healthy range', outside: 'outside range', all: 'Whole flight', m5: 'Last 5 min', m1: 'Last 1 min', enlarge: n => `Enlarge the ${n} chart`, state: 'State',
     faults: 'Fault probabilities', faultNote: 'Vertical line: alarm threshold', rootCause: 'Root cause', events: 'Events', back: 'Back to latest',
     source: 'Where does the data come from?', srcVirtual: 'Simulation', srcFile: 'Recorded flight', srcSerial: 'Drone (STM32, serial port)', fault: 'Fault', secondary: 'Fault it triggers',
-    charge: 'Battery charge', freeze: 'Frozen sensor (at 300 s)', recording: 'Recording', port: 'Serial port', speed: 'Speed', random: 'Random', cancel: 'Cancel', start: 'Start flight',
+    charge: 'Battery charge', freeze: 'Frozen sensor', freezeAt: 'Freezes at second (empty: random)', recording: 'Recording', port: 'Serial port', speed: 'Speed', random: 'Random', cancel: 'Cancel', start: 'Start flight',
     none: 'None', hidden: 'Random, revealed after the flight', healthy: 'No fault', play: 'Play', pause: 'Pause', again: 'Play again',
     sensorNames: ['Temperature', 'Vibration', 'Current', 'Voltage', 'Sound'], clockName: 'Clock', hot: 'deviates most', normalWas: v => `expected ${v}`, frozenTag: 'frozen', limit: 'limit',
     idle: 'No flight', idleSay: 'Press “New flight” to start monitoring.', loading: 'Loading the flight',
@@ -217,7 +218,7 @@ const TEXT = {
     running: 'Live', simulated: 'Simulation', waiting: 'No data', lostSay: 'The serial port is open but the board sends nothing. Check the STM32 and the cable.', lostWhy: e => `The data source could not be opened or was lost (${e}). Check the connection and start a new flight.`, lastKnown: h => `Last known state: ${h}.`, finished: 'Flight finished', damaged: n => `Damaged lines: ${n}.`, saved: f => `Recording: recordings/${f}.`,
     foot: { live: '', replay: 'The flights are simulated, not taken from a real drone. The decisions on the screen were made by the trained model.' }, offline: 'The server cannot be reached. Is dashboard.py running?',
     truthHead: 'Flight finished.', truthNone: 'There was no fault.', truthFault: (f, t) => `What really started at second ${t}: ${f}.`, truthThen: (f, t) => `Followed at second ${t} by: ${f}.`, truthFreeze: (s, t) => `${s} froze at second ${t}.`,
-    truthDelay: d => `The model warned ${d} seconds later.`, truthMiss: 'The model gave no warning.', truthRight: 'It found the right fault.', truthWrong: 'It found the wrong fault.', truthRightRoot: 'It found the right root cause.', truthWrongRoot: 'It found the wrong root cause.', truthSeen: d => `The model noticed ${d} seconds later.`, truthUnseen: 'The model did not notice.', truthNoFalse: 'It raised no false fault alarm.', truthNoRoot: 'The root cause did not become certain.', truthQuiet: 'The model raised no alarm.', truthFalse: 'The model raised a false alarm.', truthUnknown: 'The model did not know this fault and reported it as unknown.',
+    truthDelay: d => `The model warned ${d} seconds later.`, truthMiss: 'The model gave no warning.', truthRight: 'It found the right fault.', truthWrong: 'It found the wrong fault.', truthRightRoot: 'It found the right root cause.', truthWrongRoot: 'It found the wrong root cause.', truthSeen: d => `The model noticed ${d} seconds later.`, truthUnseen: 'The model did not notice.', truthTooLate: 'The flight ended before a freeze can be recognised.', truthNoFalse: 'It raised no false fault alarm.', truthNoRoot: 'The root cause did not become certain.', truthQuiet: 'The model raised no alarm.', truthFalse: 'The model raised a false alarm.', truthUnknown: 'The model did not know this fault and reported it as unknown.',
     scenarios: { healthy: 'Healthy flight', propeller: 'Propeller fault', chain: 'Chain: phase, then thermal', battery: 'Battery fault', thermal: 'Thermal stress', frozen: 'Frozen current sensor', unseen: 'Unknown fault' },
   },
 }
@@ -326,8 +327,9 @@ function truthText() {
   const truth = flight.truth, words = [L.truthHead]
   const first = after => rows.find(r => ALARMS.includes(r.s) && r.t >= after)
   if (truth.freeze?.[0]) {
-    const [channel, start] = truth.freeze, found = rows.find(r => r.frozen?.includes(channel === 'timestamp' ? 'clock' : channel))
-    words.push(L.truthFreeze(channel === 'timestamp' ? L.clockName : sensorName(channel), start), found ? L.truthSeen(Math.round(found.t - start)) : L.truthUnseen)
+    const [channel, start] = truth.freeze, found = rows.find(r => Math.round(r.t) >= start && r.frozen?.includes(channel === 'timestamp' ? 'clock' : channel))
+    const isTooLate = rows.filter(r => Math.round(r.t) >= start).length < (config.freezeWindow?.[channel] ?? 0)
+    words.push(L.truthFreeze(channel === 'timestamp' ? L.clockName : sensorName(channel), start), found ? L.truthSeen(Math.round(found.t - start)) : isTooLate ? L.truthTooLate : L.truthUnseen)
   }
   if (!truth.onsets.length) {
     if (!truth.freeze?.[0]) words.push(L.truthNone)
@@ -487,7 +489,7 @@ function build() {                                 // everything that depends on
   if (config) {
     keep('fault', option('random', L.hidden) + option(0, L.healthy) + [...config.codes, 5].map(c => option(c, faultName(c))).join(''))
     keep('secondary', option('', L.none) + config.codes.map(c => option(c, faultName(c))).join(''))
-    keep('freeze', option('', L.none) + SENSOR_KEYS.map((k, i) => option(k, L.sensorNames[i])).join('') + option('timestamp', L.clockName))
+    keep('freeze', option('', L.none) + option('random', L.random) + SENSOR_KEYS.map((k, i) => option(k, L.sensorNames[i])).join('') + option('timestamp', L.clockName))
     keep('file', config.recordings.map(f => option(f, f)).join(''))
   }
   if (!LIVE) keep('scenario', Object.entries(L.scenarios).map(([k, v]) => option(k, v)).join(''))
@@ -507,7 +509,7 @@ function render() {
   if ($('frozen').textContent !== frozenSay) $('frozen').textContent = frozenSay
   const health = q => q?.hi != null && q.s !== 'STARTING' ? Math.round(q.hi) : '–'
   $('hi').textContent = health(r); $('hi2').textContent = health(look)
-  $('clock').textContent = r ? clock(r.t) : '–'
+  $('clock').textContent = r ? clock(r.t) + (flight.duration ? ` / ${clock(flight.duration)}` : '') : '–'
   $('volt').textContent = r ? `${number(r.x[3], 1)} V` : '–'
   $('live').textContent = pinned != null && r ? L.pinned(Math.round(r.t)) : isLost() ? '' : flight.running ? (flight.source === 'virtual' ? L.simulated : L.running) : rows.length ? L.hint : ''
   markDrone(r)
@@ -592,6 +594,7 @@ function sourceFields() {
   document.querySelectorAll('[data-for]').forEach(e => { e.hidden = !e.dataset.for.split(' ').includes(s) })
   $('secondary').disabled = !config.codes.includes(+f) || f === 'random'
   if ($('secondary').disabled || $('secondary').value === f) $('secondary').value = ''
+  $('freezeAt').disabled = !$('freeze').value
   for (const o of $('secondary').options) o.disabled = o.value === f
 }
 async function openSetup() { config = await (await fetch('/api/config')).json(); build(); $('fail').hidden = true; sourceFields(); if (!$('setup').open) $('setup').showModal() }
@@ -600,7 +603,7 @@ if (LIVE) {
   $('form').onchange = sourceFields
   $('form').onsubmit = async e => {
     e.preventDefault()
-    const value = Object.fromEntries(['source', 'fault', 'secondary', 'charge', 'freeze', 'file', 'port', 'speed'].map(k => [k, $(k).value]))
+    const value = Object.fromEntries(['source', 'fault', 'secondary', 'charge', 'freeze', 'freezeAt', 'file', 'port', 'speed'].map(k => [k, $(k).value]))
     const answer = await post('/api/start', value)
     if (answer.ok) $('setup').close(); else { $('fail').textContent = (await answer.json()).error; $('fail').hidden = false }
   }
@@ -614,7 +617,7 @@ async function openStored(key) {
   if (flight.id !== key) return
   stored = data; restart()
 }
-function restart() { reset({ id: flight.id, running: true, duration: 600, source: 'virtual', truth: config.truth[flight.id] }); due = 1; update() }
+function restart() { reset({ id: flight.id, running: true, duration: Math.round(stored.at(-1).t) + 1, source: 'virtual', truth: config.truth[flight.id] }); due = 1; update() }
 function tick(now) {
   const passed = Math.min(.25, (now - before) / 1000); before = now
   if (flight.running && !flight.paused) {

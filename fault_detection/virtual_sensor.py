@@ -18,8 +18,14 @@ open circuit voltage falls and the resistance rises, so the voltage drops quickl
 Ageing
 ageing=(code, level) adds a small constant fault for the whole flight. Raising the level from flight
 to flight imitates degradation that is too slow to be visible within a single one.
+
+Frozen sensor
+freeze_channel repeats its last value from freeze_start_s on. Without a given second it is drawn at
+random, so the detection is not only tried at one moment. The draw has its own random generator: a
+seed gives the same flight with and without a frozen sensor.
 """
 
+import argparse
 from collections.abc import Iterator
 
 import numpy as np
@@ -49,6 +55,8 @@ POWER_W = 200.0                 # drawn at constant throttle
 FULL_DISCHARGE_S = 1500.0       # time to use 100% of the charge
 CUTOFF_VOLTAGE = 14.0           # the flight ends here (3.5 V per cell, 4S)
 MIN_RANDOM_CHARGE = 0.6
+EARLIEST_RANDOM_FREEZE_S = 30
+RANDOM_FREEZE_BEFORE_END_S = 60
 
 
 def healthy_voltage(t: float, initial_charge: float) -> float:
@@ -69,12 +77,32 @@ def parse_charge(text: str) -> float | str:
     return text if text == RANDOM else float(text)
 
 
+def add_freeze_arguments(parser) -> None:
+    """Command line options shared by monitor.py and generate_recording.py."""
+    parser.add_argument("--freeze-sensor", "--freeze", dest="freeze_sensor", choices=[*SENSORS, TIME_CHANNEL, RANDOM],
+                        help="channel that freezes during the flight; 'random' picks one of the sensors")
+    parser.add_argument("--freeze-at", "--freeze-start", dest="freeze_at", type=int, metavar="SECOND",
+                        help=f"second at which it freezes (default: random, from {EARLIEST_RANDOM_FREEZE_S} s "
+                             f"to {RANDOM_FREEZE_BEFORE_END_S} s before the end)")
+    parser.add_argument("--seed", type=int, help="fixed number to reproduce the same flight (with the same options)")
+
+
+def sensor_from_arguments(args: argparse.Namespace, ageing: tuple[int, float] | None = None) -> "VirtualSensor":
+    try:
+        return VirtualSensor(args.fault, args.duration, args.freeze_sensor, args.freeze_at, args.seed,
+                             args.secondary, ageing, args.charge)
+    except ValueError as error:
+        raise SystemExit(f"error: {error}") from error
+
+
 class VirtualSensor:
     def __init__(self, fault: int | str = RANDOM, duration_s: int = 600, freeze_channel: str | None = None,
-                 freeze_start_s: int = 300, seed: int | None = None, secondary_fault: int | None = None,
+                 freeze_start_s: int | None = None, seed: int | None = None, secondary_fault: int | None = None,
                  ageing: tuple[int, float] | None = None, initial_charge: float | str = 1.0):
         # The order of the random draws defines the flight that belongs to a seed; do not reorder.
-        self.rng = np.random.default_rng(seed)
+        # Without a seed one is drawn, so that every flight can be repeated afterwards.
+        self.seed = int(np.random.default_rng().integers(2 ** 31)) if seed is None else seed
+        self.rng = np.random.default_rng(self.seed)
         self.duration_s = duration_s
         self.fault = int(self.rng.integers(0, 5)) if fault == RANDOM else int(fault)
         self.fault_onset_s = self.rng.uniform(120, 360)
@@ -82,7 +110,7 @@ class VirtualSensor:
         self.growth_exponent = self.rng.uniform(1.0, 2.0)
         self.ambient_temperature = self.rng.uniform(15, 30)
         self.boot_time_us = int(self.rng.integers(1_000_000, 50_000_000))
-        self.freeze_channel, self.freeze_start_s = freeze_channel, freeze_start_s
+        self._prepare_freeze(freeze_channel, freeze_start_s)
         self.ageing = ageing
         self.initial_charge = (float(self.rng.uniform(MIN_RANDOM_CHARGE, 1.0)) if initial_charge == RANDOM
                                else float(initial_charge))
@@ -90,6 +118,26 @@ class VirtualSensor:
         self.secondary_onset_s: float | None = None
         if self.secondary_fault:
             self._prepare_secondary_fault()
+
+    def _prepare_freeze(self, channel: str | None, start_s: int | None) -> None:
+        self.freeze_channel: str | None = None
+        self.freeze_start_s: int | None = None
+        if channel is None:
+            if start_s is not None:
+                raise ValueError("A freeze time needs a sensor that freezes")
+            return
+        rng = np.random.default_rng([self.seed, 1])
+        random_channel = SENSORS[rng.integers(len(SENSORS))]
+        latest = self.duration_s - RANDOM_FREEZE_BEFORE_END_S
+        if start_s is None:
+            if latest < EARLIEST_RANDOM_FREEZE_S:
+                raise ValueError(f"A random freeze time needs a flight of at least "
+                                 f"{EARLIEST_RANDOM_FREEZE_S + RANDOM_FREEZE_BEFORE_END_S} s; give the second instead")
+            start_s = int(rng.integers(EARLIEST_RANDOM_FREEZE_S, latest + 1))
+        elif not 0 <= start_s < self.duration_s:
+            raise ValueError(f"The freeze time must be between 0 and {self.duration_s - 1} s")
+        self.freeze_channel = random_channel if channel == RANDOM else channel
+        self.freeze_start_s = start_s
 
     def _prepare_secondary_fault(self) -> None:
         if self.fault == 0 or self.secondary_fault == self.fault:
@@ -179,9 +227,17 @@ class VirtualSensor:
             onsets[self.secondary_fault] = self.secondary_onset_s
         return onsets
 
+    def truth_columns(self) -> dict[str, object]:
+        """Ground truth as constant columns of a recording, so the summary also works when it is replayed."""
+        return {"sim_faults": ";".join(f"{code}:{start:.0f}" for code, start in self.onsets().items()),
+                "sim_freeze_sensor": self.freeze_channel or "", "sim_freeze_s": self.freeze_start_s,
+                "sim_charge": round(self.initial_charge, 2), "sim_seed": self.seed}
+
     def describe_truth(self) -> str:
         """Ground truth for the operator, shown after the flight."""
-        charge = f"\nInitial battery charge: {100 * self.initial_charge:.0f}%"
+        charge = f"\nInitial battery charge: {100 * self.initial_charge:.0f}%\nSeed: {self.seed}"
+        if self.freeze_channel:
+            charge = f"\nFrozen sensor: {self.freeze_channel}, started at second {self.freeze_start_s}" + charge
         if self.fault == 0:
             return "Actual condition: Normal (there was no fault)" + charge
         text = f"Actual condition: {FAULT_NAMES[self.fault]}, started at second {self.fault_onset_s:.0f}"

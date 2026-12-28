@@ -41,6 +41,7 @@ Scripts to run are in the root folder; everything they share is in the `fault_de
 ├── generate_dataset.py         Generate the labelled training data
 ├── generate_recording.py       Generate an unlabelled flight with a chosen fault
 ├── validate_root_cause.py      Validate the model on simulated flights it has never seen
+├── validate_sensor_freeze.py   Freeze every sensor at many moments and measure the detection delay
 │
 ├── fault_detection/
 │   ├── paths.py                File locations
@@ -289,14 +290,17 @@ Reports are written to `outputs/root_cause/`. The indicators of every reported f
 ```bash
 python monitor.py                                        # virtual sensor, hidden random fault
 python monitor.py --fault 3 --speed 50                   # a specific fault (1–4)
-python monitor.py --freeze current_A                      # the current sensor freezes at second 300
+python monitor.py --freeze-sensor random                 # a random sensor freezes at a random second
+python monitor.py --freeze-sensor current_A --freeze-at 200 --seed 7   # fixed and repeatable
 python monitor.py --charge 0.7 --fault 1                 # take off with 70% charge
 python monitor.py --duration 1100                        # longer than any training flight
 python monitor.py --source serial --port COM3            # real STM32 (Linux: /dev/ttyACM0)
 python monitor.py --source file --file propeller.csv --speed 50     # replay a recording
 ```
 
-The monitor processes one line at a time, as it arrives, and only uses sensor values. A message is printed as soon as the state changes. Every flight is saved to `recordings/flight_<date>.csv` with the raw values and all decisions.
+The monitor processes one line at a time, as it arrives, and only uses sensor values. A message is printed as soon as the state changes. Every flight is saved to `recordings/flight_<date>.csv` with the raw values and all decisions. Simulated flights also store their truth in the `sim_` columns (faults, frozen sensor and second, charge, seed), so the summary at the end also works when the recording is replayed in the dashboard.
+
+A frozen sensor freezes at a random second between 30 s after take-off and 60 s before the end unless `--freeze-at` is given. `validate_sensor_freeze.py` freezes every sensor in many moments of healthy, faulty and chained flights and prints the detection delays.
 
 To test without knowing the answer, create a recording with `generate_recording.py --fault random`. The truth is written to a separate `<name>_answer.txt`.
 

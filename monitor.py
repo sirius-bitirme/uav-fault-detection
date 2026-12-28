@@ -3,7 +3,8 @@ Real-time monitoring: read sensor lines, decide every second, show and record th
 
     python monitor.py                                          (virtual sensor, hidden random fault)
     python monitor.py --fault 3 --speed 50                     (propeller fault, 50 times faster)
-    python monitor.py --freeze current_A                          (current sensor freezes at second 300)
+    python monitor.py --freeze-sensor random                   (a random sensor freezes at a random second)
+    python monitor.py --freeze-sensor current_A --freeze-at 200 --seed 7       (fixed and repeatable)
     python monitor.py --source serial --port COM3              (real STM32; /dev/ttyACM0 on Linux)
     python monitor.py --source file --file flight.csv --speed 50     (replay a recorded flight)
 
@@ -29,12 +30,18 @@ from fault_detection.alarm import (
     YELLOW,
     load_maintenance_advice,
 )
-from fault_detection.dataset import SENSORS
 from fault_detection.live_monitor import LiveMonitor
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.paths import RECORDINGS_DIR
-from fault_detection.sensor_freeze import TIME_CHANNEL
-from fault_detection.virtual_sensor import FAULT_NAMES, RANDOM, VirtualSensor, parse_charge
+from fault_detection.sensor_freeze import TIME_CHANNEL, load_freeze_limits
+from fault_detection.virtual_sensor import (
+    FAULT_NAMES,
+    RANDOM,
+    VirtualSensor,
+    add_freeze_arguments,
+    parse_charge,
+    sensor_from_arguments,
+)
 
 STATUS_INTERVAL_S = 30
 
@@ -121,6 +128,21 @@ def find_recording(name: Path) -> Path:
     raise SystemExit(f"{name} not found (recordings/ was searched as well).")
 
 
+def describe_freeze_detection(sensor: VirtualSensor, rows: list[dict]) -> str:
+    """Was the simulated freeze noticed? Empty if nothing froze before the flight was stopped."""
+    channel, start = sensor.freeze_channel, sensor.freeze_start_s
+    frozen_readings = rows[start:] if channel else []
+    if not frozen_readings:
+        return ""
+    noticed = next((row for row in frozen_readings if channel in row["frozen_sensors"].split(", ")), None)
+    if noticed:
+        return f"{channel} froze at second {start}, the monitor noticed it {noticed['t_s'] - start:.0f} s later."
+    needed = 2 if channel == TIME_CHANNEL else load_freeze_limits()[channel].window_s
+    if len(frozen_readings) < needed:
+        return f"{channel} froze at second {start}, but the flight ended before a freeze can be recognised."
+    return f"{channel} froze at second {start}, the monitor did not notice it."
+
+
 def pace(lines: Iterable[str], speed: float) -> Iterator[str]:
     """Deliver the lines at `speed` lines per second (the STM32 sends one); 0 means no waiting."""
     for line in lines:
@@ -153,7 +175,7 @@ def parse_arguments() -> argparse.Namespace:
     virtual = parser.add_argument_group("virtual sensor")
     virtual.add_argument("--fault", default=RANDOM, choices=[RANDOM, *map(str, FAULT_NAMES)], help="fault code")
     virtual.add_argument("--secondary", type=int, help="fault triggered by the primary fault (1-4)")
-    virtual.add_argument("--freeze", choices=[*SENSORS, TIME_CHANNEL], help="channel that freezes at second 300")
+    add_freeze_arguments(virtual)
     virtual.add_argument("--duration", type=int, default=600, help="flight duration (s)")
     virtual.add_argument("--charge", type=parse_charge, default=1.0, help="initial battery charge 0-1 or 'random'")
     args = parser.parse_args()
@@ -166,8 +188,7 @@ def main() -> None:
     args = parse_arguments()
     sensor = None
     if args.source == "virtual":
-        sensor = VirtualSensor(args.fault, args.duration, args.freeze, secondary_fault=args.secondary,
-                               initial_charge=args.charge)
+        sensor = sensor_from_arguments(args)
         lines = pace(sensor.lines(), args.speed)
     elif args.source == "file":
         lines = pace(file_lines(find_recording(args.file)), args.speed)
@@ -189,10 +210,12 @@ def main() -> None:
     except KeyboardInterrupt:
         print("Stopped.")
     finally:
-        pd.DataFrame(rows).to_csv(recording_path, index=False)
+        truth = sensor.truth_columns() if sensor else {}
+        pd.DataFrame(rows).assign(**truth).to_csv(recording_path, index=False)
         print(f"{len(rows)} seconds recorded to {recording_path}. Damaged lines: {monitor.damaged_lines}")
         if sensor is not None:
             print(sensor.describe_truth())
+            print(describe_freeze_detection(sensor, rows))
 
 
 if __name__ == "__main__":
