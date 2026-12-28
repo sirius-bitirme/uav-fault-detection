@@ -112,6 +112,12 @@ def sensor_contributions(standardized: np.ndarray, health_index: HealthIndex) ->
     return np.divide(per_sensor, total, out=np.zeros_like(per_sensor), where=total > 0)
 
 
+def longest_run(flags: np.ndarray) -> slice:
+    """The longest uninterrupted stretch of True values (lags need gapless samples)."""
+    edges = np.flatnonzero(np.diff(np.r_[False, flags, False])).reshape(-1, 2)
+    return slice(*max(edges, key=lambda edge: edge[1] - edge[0])) if len(edges) else slice(0, 0)
+
+
 def granger_p_value(cause: np.ndarray, effect: np.ndarray) -> float:
     """
     F-test: does the past level of cause help to explain the increments of effect?
@@ -145,13 +151,15 @@ def granger_p_value(cause: np.ndarray, effect: np.ndarray) -> float:
 
 def cusum_onset(series: np.ndarray, drift: float = CUSUM_DRIFT, limit: float = CUSUM_LIMIT,
                 min_effect: np.ndarray | None = None,
-                is_allowed: np.ndarray | None = None) -> tuple[int, int] | None:
+                is_allowed: np.ndarray | None = None,
+                is_judged: np.ndarray | None = None) -> tuple[int, int] | None:
     """
     Page CUSUM: (index of detection, index of onset), or None if there is no deviation.
 
     min_effect: per-sample limit that the mean of the last EFFECT_WINDOW_S samples must also reach.
     is_allowed: per-sample mask of where a detection may happen.
-    Without either condition the result is the "early suspicion".
+    is_judged: samples outside this mask (frozen sensor) are skipped and the sum waits.
+    Without either of the first two conditions the result is the "early suspicion".
     """
     effect = pd.Series(series).rolling(EFFECT_WINDOW_S, min_periods=1).mean().values
     can_detect = np.ones(len(series), bool)
@@ -161,6 +169,8 @@ def cusum_onset(series: np.ndarray, drift: float = CUSUM_DRIFT, limit: float = C
         can_detect &= is_allowed
     total, last_zero = 0.0, 0
     for i, value in enumerate(series):
+        if is_judged is not None and not is_judged[i]:
+            continue
         total = max(0.0, total + value - drift)
         if total == 0.0:
             last_zero = i
@@ -244,10 +254,12 @@ class RootCauseModel:
         strongest_other = others.max(axis=-1) if others.shape[-1] else 0.0
         return np.maximum(MIN_EFFECT_WEIGHT, self.leakage_ratio * strongest_other)
 
-    def resolve_chain(self, onsets: dict[int, float], weights: np.ndarray, t: np.ndarray) -> ChainResult | None:
+    def resolve_chain(self, onsets: dict[int, float], weights: np.ndarray, t: np.ndarray,
+                      is_judged: np.ndarray | None = None) -> ChainResult | None:
         """
         Rule-based root cause from the onset times of the confirmed faults and the weight history.
         The earliest fault is the root cause if at least two pieces of evidence link it to another.
+        is_judged: (rows, faults), False where a frozen sensor hides the fault; those weights are no evidence.
         """
         active = sorted(onsets, key=onsets.get)
         if not active:
@@ -257,7 +269,8 @@ class RootCauseModel:
             return ChainResult(root, "single fault", f"Single fault: {self.fault_names[root]}")
 
         start = max(0, np.searchsorted(t, onsets[root] - 30))
-        links = [self._examine_link(cause, effect, onsets, weights[start:])
+        is_judged = None if is_judged is None else is_judged[start:]
+        links = [self._examine_link(cause, effect, onsets, weights[start:], is_judged)
                  for i, cause in enumerate(active) for effect in active[i + 1:]]
         consequences = [link.effect for link in links if link.cause == root and link.score >= 2]
         if not consequences:
@@ -268,10 +281,13 @@ class RootCauseModel:
         return ChainResult(root, strongest.confidence,
                            f"Root cause: {self.fault_names[root]}. Resulting faults: {names}.", links)
 
-    def _examine_link(self, cause: int, effect: int, onsets: dict[int, float], weights: np.ndarray) -> ChainLink:
-        cause_weights = weights[:, self.fault_codes.index(cause)]
-        effect_weights = weights[:, self.fault_codes.index(effect)]
-        is_varying = cause_weights.std() > 0 and effect_weights.std() > 0
+    def _examine_link(self, cause: int, effect: int, onsets: dict[int, float], weights: np.ndarray,
+                      is_judged: np.ndarray | None) -> ChainLink:
+        pair = [self.fault_codes.index(cause), self.fault_codes.index(effect)]
+        if is_judged is not None:
+            weights = weights[longest_run(is_judged[:, pair].all(axis=1))]
+        cause_weights, effect_weights = weights[:, pair].T
+        is_varying = len(weights) > 0 and cause_weights.std() > 0 and effect_weights.std() > 0
         return ChainLink(
             cause, effect, delay_s=onsets[effect] - onsets[cause],
             correlation=float(np.corrcoef(cause_weights, effect_weights)[0, 1]) if is_varying else np.nan,
