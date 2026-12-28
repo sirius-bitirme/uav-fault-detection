@@ -6,7 +6,7 @@ import pytest
 
 from fault_detection.dataset import SENSORS
 from fault_detection.live_monitor import parse_line
-from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze
+from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze, load_freeze_limits
 from fault_detection.thermal import BELOW_LIMIT, LIMIT_EXCEEDED, NO_PREDICTION, WARNING, time_to_limit
 from fault_detection.virtual_sensor import CUTOFF_VOLTAGE, VirtualSensor, cutoff_time, healthy_voltage
 
@@ -18,7 +18,8 @@ def flight():
     return df.assign(flight_id=1, flight_time_s=np.arange(60.0), timestamp=pd.date_range("2026-01-01", periods=60, freq="s"))
 
 
-@pytest.mark.parametrize("channel, delay", [("current_A", 4), (TIME_CHANNEL, 1)])
+@pytest.mark.parametrize("channel, delay", [*((sensor, limit.window_s - 1) for sensor, limit in load_freeze_limits().items()),
+                                            (TIME_CHANNEL, 1)])
 def test_freeze_is_detected(flight, channel, delay):
     assert not freeze_flags(flight)["invalid"].any()
     frozen, start = inject_freeze(flight, channel, 30)

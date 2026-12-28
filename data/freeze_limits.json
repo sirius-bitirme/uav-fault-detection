@@ -1,0 +1,27 @@
+{
+  "temperature_C": {
+    "noise": 0.30182,
+    "step": 0.01,
+    "window_s": 5
+  },
+  "vibration_g": {
+    "noise": 0.01999,
+    "step": 0.001,
+    "window_s": 5
+  },
+  "current_A": {
+    "noise": 0.24888,
+    "step": 0.01,
+    "window_s": 5
+  },
+  "voltage_V": {
+    "noise": 0.03029,
+    "step": 0.001,
+    "window_s": 5
+  },
+  "sound_dB": {
+    "noise": 0.59939,
+    "step": 0.1,
+    "window_s": 7
+  }
+}

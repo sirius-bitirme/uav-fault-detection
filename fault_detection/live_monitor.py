@@ -5,6 +5,12 @@ Live monitoring engine: turns every raw sensor line into a decision, one second 
     -> HI (Mahalanobis) + fault probabilities (Random Forest) -> thermal prediction (every 10 s)
     -> root cause tracking -> alarm state machine
 
+Frozen sensors
+A frozen sensor is reported in every row (frozen_sensors, sensor_warning), whatever the alarm state is,
+and its data is left out of every fault decision (sensor_mask.py). The warning does not latch: it
+clears once the sensor has delivered WINDOW_S fresh readings, because then its data is used again.
+If the board clock or every sensor is frozen there is nothing left to decide on: the state is INVALID.
+
 Outside the training range
 The regression depends on flight time, so beyond the longest training flight it extrapolates and its
 residuals grow like a fake anomaly. From that second on the models do not decide and the state is
@@ -24,7 +30,8 @@ from fault_detection.dataset import INITIAL_WINDOW_S, MIN_WINDOW_ROWS, SENSORS, 
 from fault_detection.live_root_cause import LiveRootCause
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.regression import RESIDUAL_COLUMNS
-from fault_detection.sensor_freeze import FREEZE_TOLERANCE, FREEZE_WINDOW_S
+from fault_detection.sensor_freeze import TIME_CHANNEL, FreezeDetector
+from fault_detection.sensor_mask import SensorMask
 from fault_detection.thermal import FIT_WINDOW_S, WARNING, time_to_limit
 
 THERMAL_INTERVAL_S = 10
@@ -58,7 +65,8 @@ class LiveMonitor:
 
         self.measured = deque(maxlen=WINDOW_S)
         self.residuals = deque(maxlen=WINDOW_S)
-        self.freeze_window = deque(maxlen=FREEZE_WINDOW_S)
+        self.freeze = FreezeDetector()
+        self.mask: SensorMask | None = None          # set while a sensor is frozen
         self.thermal_times = deque(maxlen=FIT_WINDOW_S)
         self.thermal_temperatures = deque(maxlen=FIT_WINDOW_S)
         self.has_thermal_warning = False
@@ -84,35 +92,47 @@ class LiveMonitor:
         t, is_clock_frozen = self._advance_clock(t_us)
         initial_temperature, initial_voltage = self._update_initial_conditions(t, values)
 
-        self.freeze_window.append(values)
-        is_channel_frozen = (len(self.freeze_window) == FREEZE_WINDOW_S
-                             and (np.ptp(self.freeze_window, axis=0) < FREEZE_TOLERANCE).any())
-        is_invalid = bool(is_channel_frozen or is_clock_frozen)
+        frozen = self.freeze.step(t, values, is_clock_frozen)
+        self._update_mask(tuple(sensor for sensor in SENSORS if sensor in frozen))
 
-        row = {"t_s": round(t, 3), **dict(zip(SENSORS, values))}
+        row = {"t_s": round(t, 3), **dict(zip(SENSORS, values)),
+               "frozen_sensors": ", ".join(frozen), "sensor_warning": self._sensor_warning()}
         if not self.is_voltage_covered or t > self.max_duration_s:
-            state, code = self.alarm.step_out_of_range(values[TEMPERATURE], is_invalid)
+            state, code = self.alarm.step_out_of_range(values[TEMPERATURE], bool(frozen))
             return {**row, "HI": np.nan, "state": state, "fault_code": code, "out_of_range": True,
                     "root_explanation": self._out_of_range_reason(initial_voltage)}
+
+        codes = self.bundle.fault_codes
+        if is_clock_frozen or (self.mask and self.mask.lost.all()):
+            # Repeated data is not a measurement: the windows and the root cause layer do not see it.
+            state, code = self.alarm.step_out_of_range(values[TEMPERATURE], is_invalid=True)
+            return row | {"HI": np.nan, "state": state, "fault_code": code, **{f"P_{c}": np.nan for c in codes}}
 
         residual = self._residual(t, values, initial_temperature, initial_voltage)
         self.measured.append(values)
         self.residuals.append(residual)
-        codes = self.bundle.fault_codes
         row |= {"HI": 100.0, "state": STARTING, "fault_code": 0, **{f"P_{code}": 0.0 for code in codes}}
         if len(self.measured) < MIN_WINDOW_ROWS:
             return row
 
         features = self._features(t)
         residual_features = features[RESIDUAL_FEATURE_COLUMNS]
-        hi = float(self.bundle.health_index.score(residual_features)[0])
+        standardized = self.bundle.health_index.standardize(residual_features)
+        hi = self._health_index(residual_features, standardized)
         probabilities = self.bundle.classifier.probabilities(features)[0]
-        self._update_thermal(t, values[TEMPERATURE])
-        if not is_invalid:                           # frozen data must not reach the root cause layer
-            row |= self.root_cause.step(t, self.bundle.health_index.standardize(residual_features),
-                                        measured=values, residual=residual)
-        state, code = self.alarm.step(probabilities, hi, values[TEMPERATURE], is_invalid,
-                                      self.has_thermal_warning, is_unknown=row.get("unknown", False))
+        if self.mask:
+            is_low = probabilities < 0.5 * self.alarm.thresholds         # "absent" needs no support
+            is_usable = self.mask.is_judged & (is_low | self.mask.is_supported(standardized))
+            probabilities = np.where(is_usable, probabilities, np.nan)
+            is_lost = self.mask.lost[:len(SENSORS)]
+            values, residual = np.where(is_lost, np.nan, values), np.where(is_lost, np.nan, residual)
+        if np.isfinite(values[TEMPERATURE]):         # otherwise the last thermal decision is kept
+            self._update_thermal(t, values[TEMPERATURE])
+        row |= self.root_cause.step(t, standardized, measured=values, residual=residual, mask=self.mask)
+        # The limit is still checked with a frozen temperature: its last value was a real measurement.
+        state, code = self.alarm.step(probabilities, hi, row["temperature_C"], is_invalid=False,
+                                      has_thermal_warning=self.has_thermal_warning,
+                                      is_unknown=row["unknown"], has_frozen_sensor=self.mask is not None)
         return row | {"HI": round(hi, 1), "state": state, "fault_code": code,
                       **{f"P_{code}": round(float(p), 3) for code, p in zip(codes, probabilities)}}
 
@@ -124,6 +144,31 @@ class LiveMonitor:
         is_frozen = t_us <= self.last_t_us
         self.last_t_us = max(t_us, self.last_t_us)
         return (self.last_t_us - self.first_t_us) / 1e6, is_frozen
+
+    def _update_mask(self, lost_sensors: tuple[str, ...]) -> None:
+        if lost_sensors != (self.mask.lost_sensors if self.mask else ()):
+            self.mask = SensorMask(self.bundle, lost_sensors) if lost_sensors else None
+
+    def not_judged(self) -> list[int]:
+        """Faults that cannot be judged without the frozen sensors."""
+        return [code for code, is_judged in zip(self.bundle.fault_codes, self.mask.is_judged)
+                if not is_judged] if self.mask else []
+
+    def _sensor_warning(self) -> str:
+        """Operator text, independent of the alarm state; empty if every sensor is alive."""
+        if not self.freeze.frozen:
+            return ""
+        text = "SENSOR FROZEN: " + ", ".join(f"{'board clock' if channel == TIME_CHANNEL else channel} since second "
+                                              f"{since:.0f}" for channel, since in self.freeze.frozen.items())
+        faults = [self.bundle.fault_names[code] for code in self.not_judged()]
+        return f"{text}. Not judged meanwhile: {', '.join(faults)}" if faults else text
+
+    def _health_index(self, residual_features: pd.DataFrame, standardized: np.ndarray) -> float:
+        health_index = self.bundle.health_index
+        if self.mask is None:
+            return float(health_index.score(residual_features)[0])
+        filled = health_index.scaler.inverse_transform(self.mask.healthy_guess(standardized))
+        return float(health_index.score(pd.DataFrame(filled, columns=residual_features.columns))[0])
 
     def _update_initial_conditions(self, t: float, values: list[float]) -> tuple[float, float]:
         """Initial temperature and voltage, defined exactly as in training (mean of the first seconds)."""
@@ -145,8 +190,11 @@ class LiveMonitor:
     def _features(self, t: float) -> pd.DataFrame:
         """Same definition as dataset.window_features(), hence ddof=1."""
         measured, residuals = np.array(self.measured), np.array(self.residuals)
-        values = np.concatenate([measured.mean(0), measured.std(0, ddof=1),
-                                 residuals.mean(0), residuals.std(0, ddof=1), [t]])
+        raw = np.concatenate([measured.mean(0), measured.std(0, ddof=1)])
+        residual = np.concatenate([residuals.mean(0), residuals.std(0, ddof=1)])
+        if self.mask:
+            raw, residual = self.mask.classifier_input(raw, residual, expected=measured - residuals)
+        values = np.concatenate([raw, residual, [t]])
         return pd.DataFrame([values], columns=FEATURE_COLUMNS)
 
     def _update_thermal(self, t: float, temperature: float) -> None:

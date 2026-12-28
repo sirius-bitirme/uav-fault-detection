@@ -7,7 +7,11 @@ alarms. Two rules prevent that:
 - Hysteresis : an alarm starts at the threshold but only clears below half of it, so a value
                hovering around the threshold does not toggle the alarm.
 
-Priority: physically critical > lock > data quality (INVALID) > model decision.
+Priority: physically critical > lock > no usable data (INVALID) > model decision.
+
+A single frozen sensor does not stop the decisions: the models continue with the remaining sensors
+(sensor_mask.py) and INVALID only replaces NORMAL, because "no problem" cannot be claimed any more.
+The warning itself does not pass through this state machine, so no alarm or lock can hide it.
 """
 
 import csv
@@ -24,7 +28,7 @@ NORMAL = "NORMAL"
 YELLOW = "YELLOW"                  # a fault probability is persistently high, or a thermal warning
 RED = "RED"                        # temperature limit exceeded or a fault persisted; latches
 UNKNOWN = "UNKNOWN"                # clearly not healthy, but no known fault fits
-INVALID = "INVALID"                # frozen sensor: HI and probabilities are not interpreted
+INVALID = "INVALID"                # frozen data: no alarm, but "normal" cannot be claimed either
 OUT_OF_RANGE = "OUT_OF_RANGE"      # outside the training range: the models do not decide
 
 LOCKED_BY_TEMPERATURE = "temperature"
@@ -84,8 +88,12 @@ class AlarmStateMachine:
         return self._apply_physical_rules(temperature, is_invalid) or (OUT_OF_RANGE, 0)
 
     def step(self, probabilities: np.ndarray, hi: float, temperature: float, is_invalid: bool,
-             has_thermal_warning: bool, is_unknown: bool = False) -> tuple[str, int]:
+             has_thermal_warning: bool, is_unknown: bool = False,
+             has_frozen_sensor: bool = False) -> tuple[str, int]:
         """
+        is_invalid: there is no usable data in this second (frozen clock, or every sensor frozen).
+        has_frozen_sensor: the inputs come from the remaining sensors. The probability of a fault
+        that cannot be judged without the frozen one is NaN: it neither raises nor clears an alarm.
         is_unknown: the root cause layer cannot explain the deviation with known signatures. The
         fault name given by the classifier is then withdrawn. A RED lock is kept for safety; only
         the name of a model-based lock is cleared.
@@ -106,13 +114,15 @@ class AlarmStateMachine:
             self._lock(self.fault_codes[int(np.argmax(self.seconds_above))], LOCKED_BY_MODEL)
         elif longest >= YELLOW_PERSISTENCE_S:
             self.state = YELLOW
-            self.fault_code = self.fault_codes[int(np.argmax(probabilities - self.thresholds))]
+            self.fault_code = self.fault_codes[int(np.nanargmax(probabilities - self.thresholds))]
         elif has_thermal_warning:
             self.state, self.fault_code = YELLOW, 0
         elif self.seconds_low_hi >= UNKNOWN_PERSISTENCE_S and self.state == NORMAL:
             self.state, self.fault_code = UNKNOWN, 0
         elif self.state != NORMAL and self.seconds_calm >= CLEAR_PERSISTENCE_S:
             self.state, self.fault_code = NORMAL, 0
+        if has_frozen_sensor and self.state == NORMAL:
+            return INVALID, 0
         return self.state, self.fault_code
 
     def _update_counters(self, probabilities: np.ndarray, hi: float, has_thermal_warning: bool) -> None:
@@ -121,7 +131,10 @@ class AlarmStateMachine:
         is_above = (probabilities >= self.thresholds) & (hi < HI_GATE)
         self.seconds_above = np.where(is_above, self.seconds_above + 1, 0)
         self.seconds_low_hi = self.seconds_low_hi + 1 if hi < HI_UNKNOWN else 0
-        is_calm = (probabilities < 0.5 * self.thresholds).all() and hi >= HI_CLEAR and not has_thermal_warning
+        is_judged = np.isfinite(probabilities)
+        is_low = (probabilities < 0.5 * self.thresholds) | ~is_judged
+        is_alarm_judged = self.fault_code == 0 or is_judged[self.fault_codes.index(self.fault_code)]
+        is_calm = is_low.all() and is_alarm_judged and hi >= HI_CLEAR and not has_thermal_warning
         self.seconds_calm = self.seconds_calm + 1 if is_calm else 0
 
 

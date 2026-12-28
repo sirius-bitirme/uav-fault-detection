@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="tr" data-mode="live">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>İHA durum izleme</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap">
+<style>
+/* Control-room rule: the screen is neutral while everything is fine. Strong colour always means a state. */
+:root{color-scheme:light dark;
+  --gap:light-dark(#c9d1d5,#303c43);--panel:light-dark(#fafbfb,#161e23);--soft:light-dark(#e6ebed,#232e34);
+  --ink:light-dark(#14222a,#e3eaed);--dim:light-dark(#4f6069,#9aabb3);--grid:light-dark(#dde3e6,#27333a);
+  --measured:light-dark(#0b5c86,#6fc3ee);--band:light-dark(#cfdce2,#2c3d46);--out:light-dark(#c8410b,#ff9259);
+  --normal:light-dark(#1b6f82,#3d93a8);--idle:#5c6c74;--yellow:#f4b400;--red:#c0161d;--unknown:#6a3896;
+  --red-text:light-dark(#b9131a,#ff8a85)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--gap);color:var(--ink);font:15px/1.45 Barlow,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num,.pick b{font-family:"Barlow Semi Condensed",Barlow,"Segoe UI",system-ui,sans-serif}
+h2{font-size:17px;font-weight:600;line-height:1.2;margin:0 0 10px}p{margin:0}
+.num{font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--measured);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* One screen, no scrolling, on a laptop or projector; a normal page on smaller screens. */
+#app{display:grid;gap:1px;grid-template-rows:auto auto minmax(0,1fr) auto}
+@media(min-width:1100px) and (min-height:640px){#app{height:100dvh}main{overflow:hidden;grid-template-rows:minmax(0,1fr)}.side{overflow-y:auto}#log{min-height:90px!important}}
+</style>
+</head>
+<body><div id="app">
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;padding:7px 16px;background:var(--panel)}
+.bar strong{font-weight:600;font-size:17px}#live{color:var(--dim);margin-inline:6px auto}
+.bar button,.bar select,.seg button{min-height:36px;padding:0 12px;background:var(--panel);border:1px solid var(--gap);border-radius:3px;cursor:pointer}
+.bar button:hover,.seg button:hover{background:var(--soft)}.bar option{color:#14222a;background:#fff}
+#new{background:var(--ink);color:var(--panel);border-color:var(--ink);font-weight:600}
+#status{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 32px;align-items:center;padding:10px 16px 11px;background:var(--panel);transition:background .3s}
+#status[data-s=YELLOW]{background:var(--yellow);color:#1b1500}#status[data-s=RED]{background:var(--red);color:#fff}#status[data-s=UNKNOWN]{background:var(--unknown);color:#fff}
+#status[data-s=INVALID],#status[data-s=OUT_OF_RANGE]{background:var(--idle);color:#fff}
+#frozen{padding:9px 16px;background:#1b1500;color:#ffd35c;font-weight:600}#frozen[hidden]{display:none}
+#status h1{display:flex;align-items:center;gap:12px;font-size:30px;line-height:1.1;font-weight:700;margin:0 0 3px}
+#level{flex:none;font-size:16px;font-weight:600;padding:3px 9px;border-radius:3px;background:var(--idle);color:#fff}
+#status[data-s=NORMAL] #level{background:var(--normal)}#status[data-s=YELLOW] #level{background:#1b1500;color:#ffd35c}#status[data-s=RED] #level{background:#fff;color:var(--red)}#status[data-s=UNKNOWN] #level{background:#fff;color:var(--unknown)}#status[data-s=INVALID] #level,#status[data-s=OUT_OF_RANGE] #level{background:#fff;color:var(--idle)}
+#say{font-size:16px}
+.facts{display:flex;gap:28px;text-align:right}.facts div{line-height:1.15}.facts b{display:block;font-size:30px;font-weight:600;white-space:nowrap}.facts small{font-size:14px}
+@media(max-width:760px){#status{grid-template-columns:minmax(0,1fr)}.facts{text-align:left}.bar strong{flex-basis:100%}#status h1{font-size:25px;flex-wrap:wrap}.bar button,.bar select{min-height:44px}}
+</style>
+<header class="bar">
+  <strong data-i="title"></strong><span id="live"></span>
+  <select id="scenario" hidden></select>
+  <button id="play" hidden></button>
+  <select id="rate" hidden><option value="1">1×</option><option value="10" selected>10×</option><option value="40">40×</option></select>
+  <button id="end" hidden data-i="toEnd"></button>
+  <button id="stop" hidden data-i="stop"></button>
+  <button id="new" hidden data-i="newFlight"></button>
+  <button id="lang" aria-label="Türkçe / English"></button>
+</header>
+<div><div id="frozen" role="alert" hidden></div>
+<div id="status" data-s="IDLE">
+  <div><h1><span id="level"></span><span id="head" aria-live="polite"></span></h1><p id="say"></p></div>
+  <div class="facts num">
+    <div><b id="hi"></b><small data-i="hi"></small></div>
+    <div><b id="clock"></b><small data-i="time"></small></div>
+    <div><b id="volt"></b><small data-i="battery"></small></div>
+  </div>
+</div></div>
+
+<style>
+main{display:grid;gap:1px;grid-template-columns:270px minmax(0,1fr) 312px}
+main>*{background:var(--panel)}
+.side{display:flex;flex-direction:column;gap:1px;background:var(--gap)!important}.side>section{background:var(--panel);padding:13px 16px}.side>.grow{flex:1;min-height:0;display:flex;flex-direction:column}
+#drone{width:100%;display:block;max-height:clamp(120px,19vh,230px)}
+#drone .part{fill:none;stroke:var(--dim);stroke-width:1.5;opacity:.75}
+#drone .root .part{stroke:var(--red);fill:var(--red);opacity:1}#drone .then .part{stroke:var(--red);opacity:1;stroke-width:3.2}
+#drone .watch .part{stroke:var(--ink);opacity:1;stroke-dasharray:4 3}#drone [data-part=phase].root .part{stroke-width:4}
+#tags{margin-top:8px;font-size:15px}#tags div{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;line-height:1.6}
+#tags i{width:14px;height:14px;border:2.5px solid var(--red);border-radius:2px}#tags .root i{background:var(--red)}#tags .watch i{border:2px dashed var(--ink)}#tags span:last-child{color:var(--dim)}
+.note{color:var(--dim);font-size:14px}
+.fault{margin-bottom:11px}.fault div:first-child{display:flex;justify-content:space-between;gap:10px;line-height:1.3}
+.track{position:relative;height:8px;background:var(--soft);margin-top:4px}.track i{position:absolute;inset:0 auto 0 0;background:var(--measured)}.fault.on .track i{background:var(--red)}
+.track u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+#trends{display:flex;flex-direction:column;padding:9px 0 0}
+.tools{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;padding:0 12px 6px 16px}.tools h2{margin:0}
+.key{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:14px;color:var(--dim);margin-inline-end:auto}.key span{display:inline-flex;align-items:center;gap:6px}
+.key i{width:20px;height:0;border-top:2.5px solid var(--measured)}.key .raw{border-top-width:1px}.key .r{height:11px;border:0;background:var(--band)}.key .o{border-color:var(--out)}
+.seg{display:flex}.seg button{min-height:32px;border-radius:0;margin-inline-start:-1px;font-size:14px}.seg button[aria-pressed=true]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.strip{display:grid;grid-template-columns:138px minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden;flex:1 1 0;min-height:58px;border-top:1px solid var(--gap)}
+.strip.big{flex-grow:3.4}.strip.flags{flex:none;height:46px;min-height:0;border:0}.strip.axis{flex:none;height:26px;min-height:0}
+.strip canvas{display:block;width:100%;height:100%;cursor:crosshair;touch-action:pan-y;position:absolute;inset:0}.strip .plot{position:relative}
+.pick{all:unset;box-sizing:border-box;cursor:pointer;padding:0 4px 0 16px;display:flex;flex-direction:column;justify-content:center;line-height:1.2}
+.pick:hover{background:var(--soft)}.pick:focus-visible{outline:2px solid var(--measured)}.pick.fixed{cursor:default;background:none}
+.pick span{font-size:14px;color:var(--dim)}.pick b{font-size:21px;font-weight:600;white-space:nowrap}.pick small{font-size:14px;color:var(--dim);white-space:nowrap}
+@media(min-width:1100px){.has-big .strip:not(.big) small{display:none}}
+.pick .off{color:var(--out);font-weight:600}.pick .over{color:var(--red-text);font-weight:600}
+@media(max-width:1099px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#trends{grid-column:1/-1;order:-1}.strip{min-height:92px}.strip.big{min-height:260px}}
+@media(max-width:640px){main{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:104px minmax(0,1fr)}.pick{padding-inline-start:12px}.pick b{font-size:19px}.seg button{min-height:44px}}
+</style>
+<main>
+  <div class="side">
+    <section><h2 data-i="parts"></h2><svg id="drone" viewBox="36 0 368 290" role="img"></svg><div id="tags"></div></section>
+    <section class="grow"><h2 data-i="faults"></h2><div id="faults"></div><p class="note" data-i="faultNote"></p></section>
+  </div>
+  <section id="trends">
+    <div class="tools">
+      <div class="key"><span><i></i><span data-i="average"></span></span><span><i class="raw"></i><span data-i="measured"></span></span><span><i class="r"></i><span data-i="range"></span></span><span><i class="o"></i><span data-i="outside"></span></span></div>
+      <button id="back" hidden data-i="back"></button>
+      <div class="seg"><button data-zoom="0" data-i="all"></button><button data-zoom="300" data-i="m5"></button><button data-zoom="60" data-i="m1"></button></div>
+    </div>
+    <div class="strip flags"><span></span><div class="plot"><canvas id="flags"></canvas></div></div>
+    <div class="strip"><div class="pick fixed"><span data-i="health"></span><b class="num" id="hi2"></b><small>0 – 100</small></div><div class="plot"><canvas id="line" tabindex="0"></canvas></div></div>
+    <div id="sensors" style="display:contents"></div>
+    <div class="strip axis"><span></span><div class="plot"><canvas id="axis"></canvas></div></div>
+  </section>
+  <style>
+  .link{padding:8px 11px;border:1.5px solid var(--ink);border-radius:3px;font-weight:600;font-size:16px;line-height:1.25}.link small{display:block;font-weight:400;font-size:14px;color:var(--dim)}
+  .link.cause{background:var(--ink);color:var(--panel)}.link.cause small{color:inherit}
+  .arrow{padding:3px 0 3px 24px;font-size:14px;position:relative}.arrow::before{content:"";position:absolute;left:11px;top:0;bottom:0;border-left:1.5px solid var(--ink)}
+  dl{margin:11px 0 0}dt{font-weight:600}dd{margin:0 0 7px}dd:last-child{margin:0}
+  #log{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow-y:auto}
+  #log li{display:grid;grid-template-columns:42px minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid var(--grid);line-height:1.3}
+  #log button{all:unset;cursor:pointer;color:var(--dim)}#log button:hover{color:var(--ink);text-decoration:underline}#log button:focus-visible{outline:2px solid var(--measured)}#log .RED{color:var(--red-text);font-weight:600}
+  @media(max-width:1099px){#log{max-height:340px}}
+  </style>
+  <div class="side">
+    <section><h2 data-i="rootCause"></h2><div id="root"></div></section>
+    <section class="grow"><h2 data-i="events"></h2><ol id="log"></ol></section>
+  </div>
+</main>
+<footer style="background:var(--panel);padding:7px 16px;display:flex;flex-wrap:wrap;gap:2px 24px"><span id="truth" hidden style="font-weight:600"></span><span class="note" id="foot" style="margin-inline-start:auto"></span></footer>
+</div>
+<style>
+dialog{width:min(520px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;border:0;border-radius:6px;padding:24px;background:var(--panel);color:var(--ink)}dialog::backdrop{background:rgb(6 18 24/.6)}
+dialog label{display:grid;gap:4px;margin-bottom:14px;font-weight:500}dialog select,dialog input{min-height:44px;padding:0 10px;border:1px solid var(--dim);border-radius:3px;background:var(--panel);width:100%}
+dialog fieldset{border:0;padding:0;margin:0}.two{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+.acts{display:flex;gap:10px;justify-content:flex-end}.acts button{min-height:44px;padding:0 18px;border:1px solid var(--ink);border-radius:4px;background:transparent;cursor:pointer}.acts .go{background:var(--ink);border-color:var(--ink);color:var(--panel);font-weight:600}
+#fail{color:var(--red-text);margin-bottom:12px}
+</style>
+<i id="probe" hidden></i>
+<dialog id="setup"><form id="form">
+  <h2 data-i="newFlight"></h2>
+  <label><span data-i="source"></span><select id="source"><option value="virtual" data-i="srcVirtual"></option><option value="file" data-i="srcFile"></option><option value="serial" data-i="srcSerial"></option></select></label>
+  <fieldset data-for="virtual">
+    <label><span data-i="fault"></span><select id="fault"></select></label>
+    <label><span data-i="secondary"></span><select id="secondary"></select></label>
+    <div class="two">
+      <label><span data-i="charge"></span><select id="charge"><option value="1">100%</option><option value="0.8">80%</option><option value="0.6">60%</option><option value="random" data-i="random"></option></select></label>
+      <label><span data-i="freeze"></span><select id="freeze"></select></label>
+    </div>
+    <label><span data-i="freezeAt"></span><input id="freezeAt" type="number" min="0" step="1" inputmode="numeric"></label>
+  </fieldset>
+  <fieldset data-for="file"><label><span data-i="recording"></span><select id="file"></select></label></fieldset>
+  <fieldset data-for="serial"><label><span data-i="port"></span><input id="port" value="COM3"></label></fieldset>
+  <fieldset data-for="virtual file"><label><span data-i="speed"></span><select id="speed"><option value="1">1×</option><option value="10" selected>10×</option><option value="50">50×</option></select></label></fieldset>
+  <p id="fail" role="alert" hidden></p>
+  <div class="acts"><button type="button" id="cancel" data-i="cancel"></button><button class="go" data-i="start"></button></div>
+</form></dialog>
+
+<script>
+{
+// ---------------------------------------------------------------- texts
+// Fault names and advice in Turkish. English comes from the model and maintenance_advice.csv;
+// a fault code that is missing here is shown in English.
+const TR_FAULTS = {
+  1: ['Batarya iç direnci artışı', 'Güç hattında ani gerilim düşüşü, beklenmedik güç kaybı', 'Bataryanın iç direncini ölç, hücre gerilimlerini ve konnektörü kontrol et'],
+  2: ['ESC ve motorda termal zorlanma', 'Motor sargı yalıtımının ve ESC’nin ömrü kısalır', 'Soğutmayı, yük dağılımını ve ESC montajını kontrol et'],
+  3: ['Pervane balanssızlığı', 'Rulman daha hızlı aşınır, bağlantı cıvataları gevşer', 'Pervaneyi balansla ya da değiştir, motor montajını kontrol et'],
+  4: ['Faz direnci asimetrisi', 'Tork dalgalanması, tek fazın aşırı ısınması, ESC’nin zorlanması', 'Faz dirençlerini multimetreyle ölç, lehim ve kablo bağlantılarını kontrol et'],
+  5: ['Rulman aşınması (modele öğretilmedi)'],
+}
+const TEXT = {
+  tr: {
+    title: 'İHA durum izleme', stop: 'Durdur', newFlight: 'Yeni uçuş', toEnd: 'Sona git', hi: 'sağlık puanı', time: 'geçen süre', battery: 'batarya',
+    health: 'Sağlık puanı', measured: 'ölçülen', average: '10 s ortalama', range: 'sağlıklı aralık', outside: 'aralık dışı', all: 'Tüm uçuş', m5: 'Son 5 dk', m1: 'Son 1 dk', enlarge: n => `${n} grafiğini büyüt`, state: 'Durum',
+    faults: 'Arıza olasılıkları', faultNote: 'Dikey çizgi: alarm eşiği', rootCause: 'Kök neden', events: 'Olaylar', back: 'Son ana dön',
+    source: 'Veri nereden gelsin?', srcVirtual: 'Simülasyon', srcFile: 'Kayıtlı uçuş', srcSerial: 'Dron (STM32, seri port)', fault: 'Arıza', secondary: 'Bu arızanın tetiklediği arıza',
+    charge: 'Batarya doluluğu', freeze: 'Donan sensör', freezeAt: 'Donma saniyesi (boş: rastgele)', recording: 'Kayıt', port: 'Seri port', speed: 'Hız', random: 'Rastgele', cancel: 'Vazgeç', start: 'Uçuşu başlat',
+    none: 'Yok', hidden: 'Rastgele, uçuş bitince açıklansın', healthy: 'Arıza yok', play: 'Oynat', pause: 'Duraklat', again: 'Baştan oynat',
+    sensorNames: ['Sıcaklık', 'Titreşim', 'Akım', 'Gerilim', 'Ses'], clockName: 'Saat', hot: 'en çok sapan', normalWas: v => `beklenen ${v}`, frozenTag: 'dondu', limit: 'sınır',
+    idle: 'Uçuş yok', idleSay: 'İzlemeye başlamak için “Yeni uçuş” düğmesine bas.', loading: 'Uçuş yükleniyor',
+    starting: 'Başlatılıyor', startingSay: 'İlk 5 saniyenin ölçümleri toplanıyor.', ok: 'Sorun yok', okSay: 'Bütün sensörler beklenen aralıkta.',
+    watching: f => `Alarm yok. İzleniyor: ${f}.`, unknownFault: 'Bilinmeyen anormallik', unknownSay: s => `Sapma var ama modelin bildiği arızaların hiçbirine uymuyor. En çok sapan sensör: ${s}.`,
+    tooHot: 'Sıcaklık sınırı aşıldı', tooHotSay: t => `Motor yüzeyi ${t} °C sınırını geçti.`, over: 'sınırı aştı', heating: 'Sıcaklık sınıra yaklaşıyor', heatingSay: t => `Bu hızla 3 dakika içinde ${t} °C sınırını geçecek.`,
+    invalid: s => `Donmuş veri: ${s}`, invalidSay: 'Değer hiç değişmiyor. Kalan sensörlerde arıza görünmüyor. Sensörün bağlantısını kontrol et.', heldSay: 'Değer hiç değişmiyor ve bu sürede arıza kararı verilmiyor. Sensörün bağlantısını kontrol et.', frozenNote: (s, t) => `SENSOR FROZEN: ${s} ${t}. saniyede dondu.`, frozenRest: 'Bu sensör arıza hesabına katılmıyor.', frozenBlind: f => `Bu sürede değerlendirilemeyen: ${f}.`, clockSay: 'Kartın saati ilerlemiyor. Bu sürede arıza kararı verilmez. STM32 bağlantısını kontrol et.',
+    noDecision: 'Karar verilmiyor', rangeDuration: 'Uçuş, modelin eğitildiği en uzun süreyi geçti.', rangeVoltage: 'Başlangıç gerilimi, modelin eğitildiği aralığın dışında.',
+    yellow: 'Uyarı', red: 'Alarm', normal: 'Normal', other: 'Bilgi', unknownShort: 'Bilinmeyen', frozenShort: 'Donmuş veri', chainShort: 'Zincir', cause: 'kök neden', effect: 'sonuç', watch: 'izleniyor', risk: 'Olası risk', todo: 'Önce bunu yap',
+    triggered: p => p == null ? 'tetikledi' : `tetikledi, olasılık %${Math.round(p * 100)}`, sure: p => p == null ? '' : `olasılık %${Math.round(p * 100)}`,
+    noRoot: 'Arıza bulunmadı.', rootSoon: 'Uyarı var, kök neden henüz kesinleşmedi.', unlinked: 'Birden fazla arıza var ama biri diğerini tetiklemiş görünmüyor.', rootUnknown: 'Bilinen bir arıza olmadığı için kök neden verilmiyor.', rootHeld: 'Bu saniyede kök neden hesaplanmıyor.',
+    single: 'tek arıza', drone: 'Dronun üstten görünüşü', part: 'Hangi motorda olduğunu göstermez.', parts: 'Etkilenen parça', noPart: 'Etkilenen parça yok.',
+    hint: 'Bir ana bakmak için grafiğe, büyütmek için sensör adına tıkla.', pinned: t => `${t}. saniyeye bakıyorsun.`, sec: 's',
+    ev: { start: 'İzleme başladı', NORMAL: 'Normale döndü', watch: f => `İzlenmeye başlandı: ${f}`, root: f => `Kök neden bulundu: ${f}`, chain: (a, b) => `Zincir bulundu: ${a}, ardından ${b}`, hot: 'Sıcaklık sınıra yaklaşıyor', mismatch: 'Fiziksel ölçüm ile model uyuşmuyor', thaw: s => `Sensör düzeldi: ${s}` },
+    running: 'Canlı', simulated: 'Simülasyon', waiting: 'Veri gelmiyor', lostSay: 'Seri port açık ama kart satır göndermiyor. STM32’yi ve kabloyu kontrol et.', lostWhy: e => `Veri kaynağı açılamadı ya da koptu (${e}). Bağlantıyı kontrol edip yeni uçuş başlat.`, lastKnown: h => `Son bilinen durum: ${h}.`, finished: 'Uçuş bitti', damaged: n => `Bozuk satır: ${n}.`, saved: f => `Kayıt: recordings/${f}.`,
+    foot: { live: '', replay: 'Uçuşlar simülasyondur, gerçek drondan alınmadı. Ekrandaki kararları eğitilmiş model verdi.' }, offline: 'Sunucuya ulaşılamıyor. dashboard.py çalışıyor mu?',
+    truthHead: 'Uçuş bitti.', truthNone: 'Gerçekte arıza yoktu.', truthFault: (f, t) => `Gerçekte ${t}. saniyede başladı: ${f}.`, truthThen: (f, t) => `${t}. saniyede ardından geldi: ${f}.`, truthFreeze: (s, t) => `${s} ${t}. saniyede dondu.`,
+    truthDelay: d => `Model ${d} saniye sonra uyardı.`, truthMiss: 'Model uyarmadı.', truthRight: 'Arızayı doğru buldu.', truthWrong: 'Arızayı yanlış buldu.', truthRightRoot: 'Kök nedeni doğru buldu.', truthWrongRoot: 'Kök nedeni yanlış buldu.', truthSeen: d => `Model ${d} saniye sonra fark etti.`, truthUnseen: 'Model fark etmedi.', truthTooLate: 'Uçuş, donma anlaşılamadan bitti.', truthNoFalse: 'Yanlış arıza alarmı vermedi.', truthNoRoot: 'Kök neden kesinleşmedi.', truthQuiet: 'Model hiç alarm vermedi.', truthFalse: 'Model yanlış alarm verdi.', truthUnknown: 'Model bunu bilmiyordu ve “bilinmeyen” dedi.',
+    scenarios: { healthy: 'Sağlıklı uçuş', propeller: 'Pervane arızası', chain: 'Zincir: faz, sonra termal', battery: 'Batarya arızası', thermal: 'Termal zorlanma', frozen: 'Donan akım sensörü', unseen: 'Bilinmeyen arıza' },
+  },
+  en: {
+    title: 'UAV condition monitoring', stop: 'Stop', newFlight: 'New flight', toEnd: 'Go to end', hi: 'health index', time: 'elapsed time', battery: 'battery',
+    health: 'Health index', measured: 'measured', average: '10 s average', range: 'healthy range', outside: 'outside range', all: 'Whole flight', m5: 'Last 5 min', m1: 'Last 1 min', enlarge: n => `Enlarge the ${n} chart`, state: 'State',
+    faults: 'Fault probabilities', faultNote: 'Vertical line: alarm threshold', rootCause: 'Root cause', events: 'Events', back: 'Back to latest',
+    source: 'Where does the data come from?', srcVirtual: 'Simulation', srcFile: 'Recorded flight', srcSerial: 'Drone (STM32, serial port)', fault: 'Fault', secondary: 'Fault it triggers',
+    charge: 'Battery charge', freeze: 'Frozen sensor', freezeAt: 'Freezes at second (empty: random)', recording: 'Recording', port: 'Serial port', speed: 'Speed', random: 'Random', cancel: 'Cancel', start: 'Start flight',
+    none: 'None', hidden: 'Random, revealed after the flight', healthy: 'No fault', play: 'Play', pause: 'Pause', again: 'Play again',
+    sensorNames: ['Temperature', 'Vibration', 'Current', 'Voltage', 'Sound'], clockName: 'Clock', hot: 'deviates most', normalWas: v => `expected ${v}`, frozenTag: 'frozen', limit: 'limit',
+    idle: 'No flight', idleSay: 'Press “New flight” to start monitoring.', loading: 'Loading the flight',
+    starting: 'Starting', startingSay: 'Collecting the measurements of the first 5 seconds.', ok: 'No problem', okSay: 'All sensors are in the expected range.',
+    watching: f => `No alarm. Watching: ${f}.`, unknownFault: 'Unknown anomaly', unknownSay: s => `There is a deviation, but it fits none of the faults the model knows. Sensor that deviates most: ${s}.`,
+    tooHot: 'Temperature limit exceeded', tooHotSay: t => `The motor surface is above the ${t} °C limit.`, over: 'above limit', heating: 'Temperature is approaching the limit', heatingSay: t => `At this rate it will pass the ${t} °C limit within 3 minutes.`,
+    invalid: s => `Frozen data: ${s}`, invalidSay: 'The value does not change. The remaining sensors show no fault. Check the sensor connection.', heldSay: 'The value does not change and no fault decision is made meanwhile. Check the sensor connection.', frozenNote: (s, t) => `SENSOR FROZEN: ${s} froze at second ${t}.`, frozenRest: 'This sensor is left out of the fault decisions.', frozenBlind: f => `Not judged meanwhile: ${f}.`, clockSay: 'The board clock is not advancing. No fault decision is made meanwhile. Check the STM32 connection.',
+    noDecision: 'No decision', rangeDuration: 'The flight is longer than any flight the model was trained on.', rangeVoltage: 'The initial voltage is outside the range the model was trained on.',
+    yellow: 'Warning', red: 'Alarm', normal: 'Normal', other: 'Info', unknownShort: 'Unknown', frozenShort: 'Frozen data', chainShort: 'Chain', cause: 'root cause', effect: 'consequence', watch: 'watching', risk: 'Possible risk', todo: 'Do this first',
+    triggered: p => p == null ? 'triggered' : `triggered, probability ${Math.round(p * 100)}%`, sure: p => p == null ? '' : `probability ${Math.round(p * 100)}%`,
+    noRoot: 'No fault found.', rootSoon: 'There is a warning; the root cause is not certain yet.', unlinked: 'There are several faults, but none seems to have triggered another.', rootUnknown: 'No root cause is given because the fault is not a known one.', rootHeld: 'The root cause is not calculated in this second.',
+    single: 'single fault', drone: 'The drone from above', part: 'Does not show which motor it is.', parts: 'Affected part', noPart: 'No part is affected.',
+    hint: 'Click a chart to look at a moment, a sensor name to enlarge it.', pinned: t => `You are looking at second ${t}.`, sec: 's',
+    ev: { start: 'Monitoring started', NORMAL: 'Back to normal', watch: f => `Now watching: ${f}`, root: f => `Root cause found: ${f}`, chain: (a, b) => `Chain found: ${a}, then ${b}`, hot: 'Temperature is approaching the limit', mismatch: 'Physical indicator and model disagree', thaw: s => `Sensor recovered: ${s}` },
+    running: 'Live', simulated: 'Simulation', waiting: 'No data', lostSay: 'The serial port is open but the board sends nothing. Check the STM32 and the cable.', lostWhy: e => `The data source could not be opened or was lost (${e}). Check the connection and start a new flight.`, lastKnown: h => `Last known state: ${h}.`, finished: 'Flight finished', damaged: n => `Damaged lines: ${n}.`, saved: f => `Recording: recordings/${f}.`,
+    foot: { live: '', replay: 'The flights are simulated, not taken from a real drone. The decisions on the screen were made by the trained model.' }, offline: 'The server cannot be reached. Is dashboard.py running?',
+    truthHead: 'Flight finished.', truthNone: 'There was no fault.', truthFault: (f, t) => `What really started at second ${t}: ${f}.`, truthThen: (f, t) => `Followed at second ${t} by: ${f}.`, truthFreeze: (s, t) => `${s} froze at second ${t}.`,
+    truthDelay: d => `The model warned ${d} seconds later.`, truthMiss: 'The model gave no warning.', truthRight: 'It found the right fault.', truthWrong: 'It found the wrong fault.', truthRightRoot: 'It found the right root cause.', truthWrongRoot: 'It found the wrong root cause.', truthSeen: d => `The model noticed ${d} seconds later.`, truthUnseen: 'The model did not notice.', truthTooLate: 'The flight ended before a freeze can be recognised.', truthNoFalse: 'It raised no false fault alarm.', truthNoRoot: 'The root cause did not become certain.', truthQuiet: 'The model raised no alarm.', truthFalse: 'The model raised a false alarm.', truthUnknown: 'The model did not know this fault and reported it as unknown.',
+    scenarios: { healthy: 'Healthy flight', propeller: 'Propeller fault', chain: 'Chain: phase, then thermal', battery: 'Battery fault', thermal: 'Thermal stress', frozen: 'Frozen current sensor', unseen: 'Unknown fault' },
+  },
+}
+const SENSOR_KEYS = ['temperature_C', 'vibration_g', 'current_A', 'voltage_V', 'sound_dB']
+const UNITS = ['°C', 'g', 'A', 'V', 'dB'], DIGITS = [1, 2, 1, 2, 1]
+const RANGES = [[15, 65], [0.1, 0.8], [9, 17], [14, 17], [74, 84]]            // the axis grows if the data goes beyond
+const AVERAGE_S = 10, PLOT_LEFT = 44, PLOT_RIGHT = 18
+const PARTS = { 1: 'battery', 2: 'heat', 3: 'prop', 4: 'phase' }              // fault code -> part of the drawing
+const ALARMS = ['YELLOW', 'RED', 'UNKNOWN']
+
+// ---------------------------------------------------------------- state
+const $ = id => document.getElementById(id), LIVE = document.documentElement.dataset.mode === 'live'
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+let lang = 'tr'
+try { lang = localStorage.getItem('uav-lang') === 'en' ? 'en' : 'tr' } catch {}
+let L = TEXT[lang], config = null, rows = [], flight = {}, events = [], alarmSegments = []
+let zoom = 0, big = null                        // zoom: seconds shown (0: all), big: enlarged sensor
+let pinned = null, hover = null, seen = {}, dirty = false          // pinned, hover: index of a row
+
+const faultName = c => (lang === 'tr' && TR_FAULTS[c]?.[0]) || config.names[c] || `#${c}`
+const risk = c => (lang === 'tr' && TR_FAULTS[c]?.[1]) || config.advice[c]?.risk || ''
+const advice = c => (lang === 'tr' && TR_FAULTS[c]?.[2]) || config.advice[c]?.advice || ''
+const list = codes => codes.map(faultName).join(', ')
+const sensorName = key => key === 'clock' ? L.clockName : L.sensorNames[SENSOR_KEYS.indexOf(key)]
+const number = (v, d) => v == null ? '–' : v.toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d })
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+// Canvas needs a final colour; a probe element resolves light-dark() for the current theme.
+const css = name => { $('probe').style.color = `var(${name})`; return getComputedStyle($('probe')).color }
+const update = () => { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; render() }) } }
+
+function reset(info = {}) {
+  rows = []; events = []; alarmSegments = []; flight = info; pinned = hover = null
+  seen = { state: 'NORMAL', code: 0, watch: [], root: null, then: '', why: '', mismatch: false, frozen: [] }
+}
+
+// Events are found while the rows arrive: something is an event when it differs from the last second.
+function add(row) {
+  const i = rows.push(row) - 1, event = (type, data) => events.push({ i, t: row.t, type, ...data })
+  // For the charts only: the average of the last seconds and whether it left the healthy range.
+  const recent = rows.slice(-AVERAGE_S)
+  row.avg = row.x.map((_, k) => recent.reduce((sum, q) => sum + q.x[k], 0) / recent.length)
+  if (row.e) row.out = row.x.map((_, k) => recent.length === AVERAGE_S && recent.every(q => q.e) &&
+    Math.abs(recent.reduce((sum, q) => sum + q.x[k] - q.e[k], 0) / AVERAGE_S) > config.spread[k])
+  if (!i) event('start')
+  if (alarmSegments.at(-1)?.s !== row.s) alarmSegments.push({ s: row.s, from: row.t })
+  alarmSegments.at(-1).to = row.t
+  // Frozen sensors are independent of the alarm state: a locked alarm must not hide them.
+  const frozen = row.frozen || []
+  frozen.forEach((key, k) => { if (!seen.frozen.includes(key)) event('freeze', { key, since: row.since[k] }) })
+  seen.frozen.forEach(key => { if (!frozen.includes(key)) event('thaw', { key }) })
+  seen.frozen = frozen
+  if (row.s !== 'STARTING' && (row.s !== seen.state || row.c !== seen.code)) { if (!(row.s === 'INVALID' && frozen.length)) event('state', { row }); seen.state = row.s; seen.code = row.c }
+  const fresh = (row.watch || []).filter(c => !seen.watch.includes(c))
+  if (fresh.length) { event('watch', { codes: fresh }); seen.watch.push(...fresh) }
+  const then = (row.then || []).map(x => x[0]).join()
+  if (row.root != null && (row.root !== seen.root || then !== seen.then)) { event('root', { root: row.root, then: (row.then || []).map(x => x[0]) }); seen.root = row.root; seen.then = then }
+  if (row.why === 'temperature_rising' && seen.why !== row.why && row.s === 'RED') event('hot')
+  if (row.why) seen.why = row.why
+  if (row.mismatch && !seen.mismatch) { event('mismatch'); seen.mismatch = true }
+}
+
+// ---------------------------------------------------------------- what the screen says about one second
+const isHeld = r => r.s === 'INVALID' && r.hi == null       // no usable data at all: nothing is decided
+const isLost = () => LIVE && pinned == null && !!(flight.offline || flight.waiting || flight.error)
+function verdict(r) {
+  if (isLost()) {                                // never leave an old "no problem" on the screen
+    const why = flight.offline ? L.offline : flight.error ? L.lostWhy(flight.error) : L.lostSay
+    return [L.waiting, rows.length ? `${why} ${L.lastKnown(verdictOf(r)[0])}` : why]
+  }
+  return verdictOf(r)
+}
+function verdictOf(r) {
+  if (!r) return [flight.loading ? L.loading : L.idle, flight.loading ? '' : L.idleSay]
+  const named = r.root ?? (r.c || null)          // the root cause is more thorough than the first alarm
+  if (r.s === 'STARTING') return [L.starting, L.startingSay]
+  if (r.s === 'NORMAL') return [L.ok, r.watch ? L.watching(list(r.watch)) : L.okSay]
+  if (r.s === 'INVALID') return [L.invalid(r.frozen.map(sensorName).join(', ')), r.frozen.includes('clock') ? L.clockSay : isHeld(r) ? L.heldSay : L.invalidSay]
+  if (r.s === 'OUT_OF_RANGE') return [L.noDecision, r.why === 'voltage' ? L.rangeVoltage : L.rangeDuration]
+  if (r.s === 'UNKNOWN' || r.unknown) return [L.unknownFault, L.unknownSay(L.sensorNames[r.dom] ?? '–')]
+  if (named) return [faultName(named), advice(named) && `${advice(named)}.`]
+  if (r.why === 'temperature_limit') return [L.tooHot, L.tooHotSay(config.limit)]
+  if (r.why === 'temperature_rising') return [L.heating, L.heatingSay(config.limit)]
+  return [L.unknownFault, L.unknownSay(L.sensorNames[r.dom] ?? '–')]
+}
+
+function frozenText(r) {
+  const parts = r.frozen.map((key, k) => L.frozenNote(sensorName(key), Math.round(r.since[k])))
+  if (!r.frozen.includes('clock')) parts.push(L.frozenRest)
+  if (r.blind?.length) parts.push(L.frozenBlind(list(r.blind)))
+  return parts.join(' ')
+}
+function eventText(e) {
+  if (e.type === 'freeze') return L.frozenNote(sensorName(e.key), Math.round(e.since))
+  if (e.type === 'thaw') return L.ev.thaw(sensorName(e.key))
+  if (e.type === 'start') return L.ev.start
+  if (e.type === 'watch') return L.ev.watch(list(e.codes))
+  if (e.type === 'root') return e.then.length ? L.ev.chain(faultName(e.root), list(e.then)) : L.ev.root(faultName(e.root))
+  if (e.type !== 'state') return L.ev[e.type]
+  const r = e.row, level = { YELLOW: L.yellow, RED: L.red }[r.s]
+  if (r.s === 'NORMAL') return L.ev.NORMAL
+  const text = verdictOf({ ...r, root: r.c || r.root })[0]
+  return level ? `${level}: ${text}` : text
+}
+
+function truthText() {
+  const truth = flight.truth, words = [L.truthHead]
+  const first = after => rows.find(r => ALARMS.includes(r.s) && r.t >= after)
+  if (truth.freeze?.[0]) {
+    const [channel, start] = truth.freeze, found = rows.find(r => Math.round(r.t) >= start && r.frozen?.includes(channel === 'timestamp' ? 'clock' : channel))
+    const isTooLate = rows.filter(r => Math.round(r.t) >= start).length < (config.freezeWindow?.[channel] ?? 0)
+    words.push(L.truthFreeze(channel === 'timestamp' ? L.clockName : sensorName(channel), start), found ? L.truthSeen(Math.round(found.t - start)) : isTooLate ? L.truthTooLate : L.truthUnseen)
+  }
+  if (!truth.onsets.length) {
+    if (!truth.freeze?.[0]) words.push(L.truthNone)
+    words.push(first(0) ? L.truthFalse : truth.freeze?.[0] ? L.truthNoFalse : L.truthQuiet)
+  } else {
+    const [[code, start], second] = truth.onsets, warned = first(start), last = rows.findLast(r => r.root != null || r.unknown)
+    words.push(L.truthFault(faultName(code), start)); if (second) words.push(L.truthThen(faultName(second[0]), second[1]))
+    words.push(warned ? L.truthDelay(Math.round(warned.t - start)) : L.truthMiss)
+    if (!config.codes.includes(code)) { if (last?.unknown) words.push(L.truthUnknown) }
+    else words.push(last?.root == null ? L.truthNoRoot : L[(last.root === code ? 'truthRight' : 'truthWrong') + (second ? 'Root' : '')])
+  }
+  return words.join(' ')
+}
+
+// ---------------------------------------------------------------- the drone
+function drawDrone() {
+  const arms = [[95, 58], [345, 58], [95, 232], [345, 232]], cx = 220, cy = 145
+  const at = ([x, y], k) => [cx + (x - cx) * k, cy + (y - cy) * k]
+  const each = f => arms.map(f).join('')
+  $('drone').innerHTML = `
+    <g>${each(a => { const [x, y] = at(a, .16), [u, v] = at(a, .9); return `<path class="part" d="M${x} ${y}L${u} ${v}" style="stroke-width:9;opacity:.35"/>` })}
+      <rect class="part" x="181" y="104" width="78" height="82" rx="10"/></g>
+    <g data-part="prop">${each(([x, y]) => `<circle class="part" cx="${x}" cy="${y}" r="50" style="fill:none"/><path class="part" d="M${x - 47} ${y + 5}q24 -15 47 -7q23 8 47 -3q-24 15 -47 7q-23 -8 -47 3z"/>`)}</g>
+    <g data-part="phase">${each(a => { const n = [(a[1] - cy) / 152, -(a[0] - cx) / 152]; return [-5, 0, 5].map(o => { const [x, y] = at(a, .58), [u, v] = at(a, .9); return `<path class="part" style="fill:none" d="M${x + n[0] * o} ${y + n[1] * o}L${u + n[0] * o} ${v + n[1] * o}"/>` }).join('') })}</g>
+    <g data-part="heat">${each((a, i) => { const [x, y] = at(a, .46); return `<rect class="part" x="${x - 15}" y="${y - 8}" width="30" height="16" rx="2" transform="rotate(${i % 3 ? -35 : 35} ${x} ${y})"/><circle class="part" cx="${a[0]}" cy="${a[1]}" r="13"/>` })}</g>
+    <g data-part="battery"><rect class="part" x="198" y="115" width="44" height="60" rx="4"/><rect class="part" x="212" y="108" width="16" height="7"/></g>
+`
+}
+function markDrone(r) {
+  const role = {}
+  if (r && !isHeld(r) && r.s !== 'OUT_OF_RANGE' && !r.unknown) {
+    for (const c of r.watch || []) role[c] = 'watch'
+    for (const [c] of r.then || []) role[c] = 'then'
+    const main = r.root ?? (ALARMS.includes(r.s) ? r.c : 0); if (main) role[main] = 'root'
+  }
+  for (const [code, part] of Object.entries(PARTS)) $('drone').querySelector(`[data-part=${part}]`).setAttribute('class', role[code] || '')
+  const word = { root: r?.root != null ? L.cause : L.yellow.toLocaleLowerCase(lang), then: L.effect, watch: L.watch }
+  const order = ['root', 'then', 'watch'], shown = Object.entries(role).filter(([c]) => PARTS[c]).sort((a, b) => order.indexOf(a[1]) - order.indexOf(b[1]))
+  $('tags').innerHTML = shown.map(([c, k]) => `<div class="${k}"><i></i><span>${esc(L.partNames[c])}</span><span>${esc(word[k])}</span></div>`).join('')
+    + `<p class="note">${esc(shown.length ? L.part : L.noPart)}</p>`
+  $('drone').setAttribute('aria-label', `${L.drone}. ${Object.keys(role).map(faultName).join(', ')}`)
+}
+TEXT.tr.partNames = { 1: 'Batarya', 2: 'Motor ve ESC', 3: 'Pervane', 4: 'Faz kabloları' }
+TEXT.en.partNames = { 1: 'Battery', 2: 'Motor and ESC', 3: 'Propeller', 4: 'Phase wires' }
+
+// ---------------------------------------------------------------- charts: one time axis for all of them
+let colors = {}
+function readColors() {
+  colors = Object.fromEntries(['ink', 'dim', 'grid', 'measured', 'band', 'out', 'normal', 'idle', 'yellow', 'red', 'unknown', 'red-text', 'gap'].map(n => [n, css(`--${n}`)]))
+}
+const span = () => Math.max(flight.duration || 0, Math.ceil(((rows.at(-1)?.t || 0) + 1) / 300) * 300, 60)
+function shownTime() {                             // first and last second on the time axis
+  if (!zoom) return [0, span()]
+  const last = Math.max(zoom, rows.at(-1)?.t || 0)
+  return [last - zoom, last]
+}
+function canvas(el) {
+  const w = el.clientWidth, h = el.clientHeight, k = devicePixelRatio || 1
+  if (el.width !== Math.round(w * k) || el.height !== Math.round(h * k)) { el.width = Math.round(w * k); el.height = Math.round(h * k) }
+  const g = el.getContext('2d'), [from, to] = shownTime()
+  g.setTransform(k, 0, 0, k, 0, 0); g.clearRect(0, 0, w, h); g.font = '13px "Barlow Semi Condensed", Barlow, "Segoe UI", sans-serif'; g.lineJoin = 'round'
+  return { g, w, h, from, to, x: t => PLOT_LEFT + (t - from) / (to - from) * (w - PLOT_LEFT - PLOT_RIGHT) }
+}
+const inPlot = (c, draw) => { c.g.save(); c.g.beginPath(); c.g.rect(PLOT_LEFT, 0, c.w - PLOT_LEFT - PLOT_RIGHT, c.h); c.g.clip(); draw(); c.g.restore() }
+const timeStep = (seconds, width) => [10, 30, 60, 120, 300, 600].find(s => seconds / s <= Math.min(12, width / 56)) || 1200
+function niceStep(size) { const p = 10 ** Math.floor(Math.log10(size)); return [1, 2, 5, 10].find(m => m * p >= size) * p }
+function grid(c, y, low, high, digits, count) {
+  const { g, w, h, from, to, x } = c, step = niceStep((high - low) / count)
+  g.fillStyle = colors.grid
+  const every = timeStep(to - from, w)
+  for (let t = Math.ceil(from / every) * every; t <= to; t += every) g.fillRect(x(t), 0, 1, h)
+  g.textAlign = 'right'; g.textBaseline = 'middle'
+  for (let v = Math.ceil(low / step) * step; v <= high + 1e-9; v += step) {
+    g.fillStyle = colors.grid; g.fillRect(PLOT_LEFT, Math.round(y(v)), w - PLOT_LEFT - PLOT_RIGHT, 1)
+    if (y(v) >= 5 && y(v) <= h - 5) { g.fillStyle = colors.dim; g.fillText(number(v, step < .1 ? 2 : step < 1 ? Math.max(1, digits) : 0), PLOT_LEFT - 7, y(v)) }
+  }
+}
+function trace(c, y, value, color, width) {
+  const { g, x } = c; let on = false
+  g.beginPath()
+  for (const r of rows) { const v = value(r); if (v == null) { on = false; continue } on ? g.lineTo(x(r.t), y(v)) : g.moveTo(x(r.t), y(v)); on = true }
+  g.strokeStyle = color; g.lineWidth = width; g.stroke()
+}
+// The moments worth finding again: first warning, alarm, root cause...
+function flags() {
+  const first = test => events.find(test), state = (s, label, color) => { const e = first(e => e.type === 'state' && e.row.s === s); return e && { t: e.t, label, color } }
+  const root = first(e => e.type === 'root'), chain = first(e => e.type === 'root' && e.then.length)
+  return [state('YELLOW', L.yellow, 'yellow'), state('RED', L.red, 'red'), state('UNKNOWN', L.unknownShort, 'unknown'), ...events.filter(e => e.type === 'freeze').map(e => ({ t: e.t, label: L.frozenShort, color: 'idle' })),
+    root && root !== chain && { t: root.t, label: L.rootCause, color: 'ink' }, chain && { t: chain.t, label: L.chainShort, color: 'ink' }].filter(Boolean)
+}
+function verticals(c) {
+  const { g, h, x } = c
+  for (const f of flags()) { g.fillStyle = colors[f.color]; g.globalAlpha = .75; g.fillRect(x(f.t) - .75, 0, 1.5, h); g.globalAlpha = 1 }
+  for (const i of [pinned, hover]) if (i != null && rows[i]) { g.fillStyle = colors.ink; g.fillRect(x(rows[i].t) - .5, 0, 1, h) }
+}
+function drawFlags() {
+  const { g, w, h, from, to, x } = canvas($('flags'))
+  g.textBaseline = 'middle'; g.font = '600 13px "Barlow Semi Condensed", Barlow, "Segoe UI", sans-serif'
+  const shown = flags().filter(f => f.t >= from && f.t <= to).sort((a, b) => a.t - b.t), labels = []
+  shown.forEach((f, n) => {
+    const width = g.measureText(f.label).width + 12, at = x(f.t), crowded = shown[n + 1] && x(shown[n + 1].t) - at < width
+    // First free place beside the line; to the left of it if the next flag is close.
+    const sides = crowded ? [at - width, at] : [at, at - width]
+    const spots = [2, 1, 0].flatMap(row => sides.map(left => [left, row])).filter(([left]) => left >= 0 && left + width <= w)
+    const [left, row] = spots.find(([l, k]) => !labels.some(b => b.row === k && l < b.left + b.width + 2 && l + width > b.left - 2)) || spots[0]
+    labels.push({ ...f, left, row, width })
+    g.fillStyle = colors[f.color]; g.fillRect(at - .75, row * 15, 1.5, h)
+  })
+  g.textAlign = 'left'
+  for (const f of labels) {
+    g.fillStyle = colors[f.color]; g.fillRect(f.left, f.row * 15, f.width, 14)
+    g.fillStyle = f.color === 'yellow' ? '#1b1500' : f.color === 'ink' ? css('--panel') : '#fff'; g.fillText(f.label, f.left + 6, f.row * 15 + 7.5)
+  }
+}
+const stateColor = s => colors[{ NORMAL: 'normal', YELLOW: 'yellow', RED: 'red', UNKNOWN: 'unknown' }[s] || 'idle']
+function drawHealth() {
+  const c = canvas($('line')), { g, h, x } = c, bottom = h - 13, y = v => 6 + (100 - v) / 100 * (bottom - 9)
+  grid({ ...c, h: bottom }, y, 0, 100, 0, 2)
+  inPlot(c, () => {
+    trace(c, y, r => r.hi, colors.ink, 2)
+    for (const a of alarmSegments) { g.fillStyle = stateColor(a.s); g.fillRect(x(a.from), h - 9, Math.max(2, x(a.to + 1) - x(a.from)), 9) }
+    verticals(c)
+  })
+}
+function drawSensor(i, el) {
+  const c = canvas(el), { g, w, h, from, x } = c
+  let [low, high] = RANGES[i]
+  for (const r of rows) if (r.t >= from) { low = Math.min(low, r.x[i]); high = Math.max(high, r.x[i]) }
+  const room = (high - low) * .06, y = v => h - 3 - (v - low + room) / (high - low + 2 * room) * (h - 6)
+  if (config) inPlot(c, () => {                    // healthy range: what the regression expects, plus and minus normal noise
+    const known = rows.filter(r => r.e && r.t >= from - 1), s = config.spread[i]
+    if (known.length > 1) { g.beginPath(); known.forEach(r => g.lineTo(x(r.t), y(r.e[i] + s))); known.toReversed().forEach(r => g.lineTo(x(r.t), y(r.e[i] - s))); g.fillStyle = colors.band; g.fill() }
+  })
+  grid(c, y, low - room, high + room, DIGITS[i], h > 160 ? 7 : 4)
+  inPlot(c, () => {
+    if (!i && config) { g.fillStyle = colors['red-text']; g.fillRect(PLOT_LEFT, y(config.limit), w, 1.5); g.textAlign = 'left'; g.textBaseline = 'top'; g.fillText(`${L.limit} ${config.limit} °C`, PLOT_LEFT + 5, y(config.limit) + 3) }
+    g.globalAlpha = .45; trace(c, y, r => r.x[i], colors.measured, 1); g.globalAlpha = 1
+    trace(c, y, r => r.avg[i], colors.measured, 2)
+    trace(c, y, r => r.out?.[i] ? r.avg[i] : null, colors.out, 2.6)
+    verticals(c)
+  })
+}
+function drawAxis() {
+  const { g, w, from, to, x } = canvas($('axis')), step = timeStep(to - from, w)
+  g.fillStyle = colors.dim; g.textBaseline = 'middle'; g.textAlign = 'center'
+  for (let t = Math.ceil(from / step) * step; t <= to; t += step) g.fillText(clock(t), Math.min(w - 14, x(t)), 12)
+}
+
+// ---------------------------------------------------------------- screen
+function build() {                                 // everything that depends on the language
+  L = TEXT[lang]; document.documentElement.lang = lang; document.title = L.title
+  document.querySelectorAll('[data-i]').forEach(e => { e.textContent = L[e.dataset.i] })
+  $('lang').textContent = lang === 'tr' ? 'EN' : 'TR'
+  $('line').setAttribute('aria-label', L.health)
+  $('sensors').innerHTML = L.sensorNames.map((n, i) => `<div class="strip" data-n="${i}"><button class="pick" title="${esc(L.enlarge(n))}"><span>${n}</span><b class="num"></b><small class="num"></small></button><div class="plot"><canvas></canvas></div></div>`).join('')
+  const option = (v, t) => `<option value="${esc(v)}">${esc(t)}</option>`, keep = (id, html) => { const v = $(id).value; $(id).innerHTML = html; if (v) $(id).value = v }
+  if (config) {
+    keep('fault', option('random', L.hidden) + option(0, L.healthy) + [...config.codes, 5].map(c => option(c, faultName(c))).join(''))
+    keep('secondary', option('', L.none) + config.codes.map(c => option(c, faultName(c))).join(''))
+    keep('freeze', option('', L.none) + option('random', L.random) + SENSOR_KEYS.map((k, i) => option(k, L.sensorNames[i])).join('') + option('timestamp', L.clockName))
+    keep('file', config.recordings.map(f => option(f, f)).join(''))
+  }
+  if (!LIVE) keep('scenario', Object.entries(L.scenarios).map(([k, v]) => option(k, v)).join(''))
+  update()
+}
+
+function render() {
+  readColors()
+  const now = pinned ?? rows.length - 1, r = rows[now], look = rows[hover ?? now], [head, say] = verdict(r)
+  const state = !r || (isLost() && r.s !== 'RED') ? 'IDLE' : r.s
+  $('status').dataset.s = state
+  $('level').textContent = { NORMAL: L.normal, YELLOW: L.yellow, RED: L.red, UNKNOWN: L.yellow }[state] || L.other
+  if ($('head').textContent !== head) $('head').textContent = head
+  $('say').textContent = say
+  $('frozen').hidden = !r?.frozen
+  const frozenSay = r?.frozen ? frozenText(r) : ''
+  if ($('frozen').textContent !== frozenSay) $('frozen').textContent = frozenSay
+  const health = q => q?.hi != null && q.s !== 'STARTING' ? Math.round(q.hi) : '–'
+  $('hi').textContent = health(r); $('hi2').textContent = health(look)
+  $('clock').textContent = r ? clock(r.t) + (flight.duration ? ` / ${clock(flight.duration)}` : '') : '–'
+  $('volt').textContent = r ? `${number(r.x[3], 1)} V` : '–'
+  $('live').textContent = pinned != null && r ? L.pinned(Math.round(r.t)) : isLost() ? '' : flight.running ? (flight.source === 'virtual' ? L.simulated : L.running) : rows.length ? L.hint : ''
+  markDrone(r)
+  $('back').hidden = pinned == null
+  document.querySelectorAll('[data-zoom]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.zoom === zoom))
+  $('trends').classList.toggle('has-big', big != null)
+  drawFlags(); drawHealth(); drawAxis()
+  document.querySelectorAll('#sensors .strip').forEach((strip, i) => {
+    const [, value, note] = strip.firstChild.children
+    strip.classList.toggle('big', big === i)
+    value.textContent = look ? `${number(look.x[i], DIGITS[i])} ${UNITS[i]}` : '–'
+    const frozen = look?.frozen?.includes(SENSOR_KEYS[i]), over = !i && look && look.x[0] >= config.limit, off = look?.out?.[i]
+    note.className = `num ${over || frozen ? 'over' : off ? 'off' : ''}`
+    note.textContent = frozen ? L.frozenTag : !look?.e ? '' : over ? `${L.over} (${config.limit})` : L.normalWas(number(look.e[i], DIGITS[i]))
+    drawSensor(i, strip.querySelector('canvas'))
+  })
+  if (!config) return
+  const usable = r?.p && !isHeld(r)
+  $('faults').innerHTML = config.codes.map((c, i) => {
+    const p = usable ? r.p[i] : null, limit = config.thresholds[i]
+    return `<div class="fault ${p != null && p >= limit ? 'on' : ''}"><div><span>${esc(faultName(c))}</span><b class="num">${p == null ? '–' : lang === 'tr' ? `%${Math.round(p * 100)}` : `${Math.round(p * 100)}%`}</b></div><div class="track"><i style="width:${(p || 0) * 100}%"></i><u style="left:${limit * 100}%"></u></div></div>`
+  }).join('')
+  $('root').innerHTML = rootHtml(r)
+  const upTo = events.filter(e => pinned == null || e.i <= pinned), key = `${lang}${upTo.length}${flight.id}`
+  if ($('log').dataset.key !== key) {
+    $('log').dataset.key = key
+    $('log').innerHTML = upTo.toReversed().map(e => `<li><button class="num" data-go="${e.i}">${clock(e.t)}</button><span class="${e.row?.s || ''}">${esc(eventText(e))}</span></li>`).join('')
+  }
+  const done = rows.length && !flight.running && flight.truth
+  $('truth').hidden = !done; if (done) $('truth').textContent = truthText()
+  $('foot').textContent = [flight.damaged ? L.damaged(flight.damaged) : '', flight.saved ? L.saved(flight.saved) : '', L.foot[LIVE ? 'live' : 'replay']].filter(Boolean).join(' ')
+  if (LIVE) { $('stop').hidden = !flight.running; $('new').hidden = false }
+  else $('play').textContent = !flight.running ? L.again : flight.paused ? L.play : L.pause
+}
+
+function rootHtml(r) {
+  const plain = t => `<p>${esc(t)}</p>`
+  if (!r) return ''
+  if (r.unknown || r.s === 'UNKNOWN') return plain(L.rootUnknown)
+  if (isHeld(r) || r.s === 'OUT_OF_RANGE') return plain(L.rootHeld)
+  if (r.unlinked) return plain(L.unlinked)
+  if (r.root == null) return plain(ALARMS.includes(r.s) ? L.rootSoon : L.noRoot)
+  const then = r.then || []
+  return `<div class="link cause">${esc(faultName(r.root))}<small>${[then.length ? L.cause : L.single, L.sure(r.pr)].filter(Boolean).join(', ')}</small></div>`
+    + then.map(([c, p]) => `<div class="arrow">${L.triggered(p)}</div><div class="link">${esc(faultName(c))}<small>${L.effect}</small></div>`).join('')
+    + `<dl><dt>${L.todo}</dt><dd>${esc(advice(r.root))}.</dd><dt>${L.risk}</dt><dd>${esc(risk(r.root))}.</dd></dl>`
+}
+
+// ---------------------------------------------------------------- looking at a moment
+const pin = i => { pinned = i == null || i >= rows.length - 1 ? null : Math.max(0, i); update() }
+function indexAt(el, event) {
+  const box = el.getBoundingClientRect(), [from, to] = shownTime()
+  const t = from + (event.clientX - box.left - PLOT_LEFT) / (box.width - PLOT_LEFT - PLOT_RIGHT) * (to - from)
+  let i = Math.min(rows.length - 1, Math.max(0, Math.round(t))); while (i > 0 && rows[i].t > t) i--
+  return i
+}
+document.addEventListener('pointermove', e => { const el = e.target.closest?.('canvas'), i = el && rows.length ? indexAt(el, e) : null; if (i !== hover) { hover = i; update() } })
+document.addEventListener('click', e => {
+  const el = e.target.closest('canvas'), go = e.target.closest('[data-go]')
+  if (el && rows.length) pin(indexAt(el, e)); if (go) pin(+go.dataset.go)
+  const name = e.target.closest('#sensors .pick'), window = e.target.closest('[data-zoom]')
+  if (name) { const i = +name.parentElement.dataset.n; big = big === i ? null : i; update(); requestAnimationFrame(update) }
+  if (window) { zoom = +window.dataset.zoom; update() }
+})
+$('line').addEventListener('keydown', e => { const d = { ArrowLeft: -5, ArrowRight: 5 }[e.key]; if (d && rows.length) { e.preventDefault(); pin((pinned ?? rows.length - 1) + d) } })
+$('back').onclick = () => pin(null)
+$('lang').onclick = () => { lang = lang === 'tr' ? 'en' : 'tr'; try { localStorage.setItem('uav-lang', lang) } catch {} build() }
+
+// ---------------------------------------------------------------- live: rows come from dashboard.py
+const post = (url, body = {}) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+async function poll() {
+  try {
+    const answer = await (await fetch(`/api/flight?id=${flight.id || ''}&since=${rows.length}`)).json()
+    const { rows: fresh = [], ...info } = answer
+    if (info.id !== flight.id) reset(info)
+    flight = info; fresh.forEach(add)
+  } catch { flight.offline = true }
+  update(); setTimeout(poll, 200)
+}
+function sourceFields() {
+  const s = $('source').value, f = $('fault').value
+  document.querySelectorAll('[data-for]').forEach(e => { e.hidden = !e.dataset.for.split(' ').includes(s) })
+  $('secondary').disabled = !config.codes.includes(+f) || f === 'random'
+  if ($('secondary').disabled || $('secondary').value === f) $('secondary').value = ''
+  $('freezeAt').disabled = !$('freeze').value
+  for (const o of $('secondary').options) o.disabled = o.value === f
+}
+async function openSetup() { config = await (await fetch('/api/config')).json(); build(); $('fail').hidden = true; sourceFields(); if (!$('setup').open) $('setup').showModal() }
+if (LIVE) {
+  $('new').onclick = openSetup; $('cancel').onclick = () => $('setup').close(); $('stop').onclick = () => post('/api/stop')
+  $('form').onchange = sourceFields
+  $('form').onsubmit = async e => {
+    e.preventDefault()
+    const value = Object.fromEntries(['source', 'fault', 'secondary', 'charge', 'freeze', 'freezeAt', 'file', 'port', 'speed'].map(k => [k, $(k).value]))
+    const answer = await post('/api/start', value)
+    if (answer.ok) $('setup').close(); else { $('fail').textContent = (await answer.json()).error; $('fail').hidden = false }
+  }
+}
+
+// ---------------------------------------------------------------- replay: rows were stored beforehand (shareable page, no Python)
+let stored = [], due = 0, before = 0
+async function openStored(key) {
+  reset({ loading: true, running: false, id: key }); stored = []; update()
+  const data = await (await fetch(`flights/${key}.json`)).json()
+  if (flight.id !== key) return
+  stored = data; restart()
+}
+function restart() { reset({ id: flight.id, running: true, duration: Math.round(stored.at(-1).t) + 1, source: 'virtual', truth: config.truth[flight.id] }); due = 1; update() }
+function tick(now) {
+  const passed = Math.min(.25, (now - before) / 1000); before = now
+  if (flight.running && !flight.paused) {
+    due += passed * $('rate').value
+    while (rows.length < Math.min(due, stored.length)) add(stored[rows.length])
+    if (rows.length === stored.length) flight.running = false
+    update()
+  }
+  requestAnimationFrame(tick)
+}
+if (!LIVE) {
+  for (const id of ['scenario', 'play', 'rate', 'end']) $(id).hidden = false
+  $('scenario').onchange = () => openStored($('scenario').value)
+  $('play').onclick = () => { if (!flight.running) { if (stored.length) restart() } else { flight.paused = !flight.paused; update() } }
+  $('end').onclick = () => { if (stored.length) { pinned = null; flight.paused = false; due = stored.length; flight.running = true } }
+}
+
+// ---------------------------------------------------------------- start
+drawDrone(); reset(); build()
+const sizes = new ResizeObserver(update); sizes.observe(document.body); sizes.observe($('trends'))
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', update)
+document.fonts?.ready.then(update)
+;(async () => {
+  config = await (await fetch(LIVE ? '/api/config' : 'config.json')).json(); build()
+  if (LIVE) { await poll(); if (!flight.id) openSetup() }
+  else { $('scenario').value = 'chain'; before = performance.now(); requestAnimationFrame(tick); openStored('chain') }
+})()
+}
+</script>
+</body>
+</html>

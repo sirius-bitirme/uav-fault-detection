@@ -56,15 +56,15 @@ from fault_detection.paths import APPROVED_RECORDS_PATH, DATASET_PATH, MODEL_PAT
 from fault_detection.physical_fdi import FLAGS, PhysicalFDI
 from fault_detection.regression import RESIDUAL_COLUMNS, HealthyRegression, out_of_fold_residuals
 from fault_detection.root_cause import RootCauseModel
-from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze
+from fault_detection.sensor_freeze import TIME_CHANNEL, freeze_flags, inject_freeze, save_freeze_limits
 from fault_detection.text_report import TextReport
 from fault_detection.thermal import T_LIMIT_C, thermal_warning_rows
+from fault_detection.virtual_sensor import EARLIEST_RANDOM_FREEZE_S, RANDOM_FREEZE_BEFORE_END_S
 
 INITIAL_VOLTAGE_MARGIN = 0.05     # V; measurement uncertainty of the initial voltage
 MAX_F1_DROP = 0.02
 SEVERE_WINDOW_S = 60              # the end of a flight is where a fault is most severe
 BOOTSTRAP_ROUNDS = 500
-FREEZE_TEST_START_S = 300
 
 
 @dataclass
@@ -327,13 +327,16 @@ def report_freeze_test(results: pd.DataFrame, false_invalid_rows: int, report: T
     report.write("", "=== F04 synthetic freeze test ===",
                  f"False INVALID rows in the original test data: {false_invalid_rows}")
     healthy_flights = [flight for _, flight in results.groupby("flight_id") if flight["healthy"].min() == 1]
+    rng = np.random.default_rng(0)
     for channel in [*SENSORS, TIME_CHANNEL]:
         delays = []
         for flight in healthy_flights:
-            frozen, start = inject_freeze(flight, channel, FREEZE_TEST_START_S)
+            latest = int(flight["flight_time_s"].max()) - RANDOM_FREEZE_BEFORE_END_S
+            start_s = int(rng.integers(EARLIEST_RANDOM_FREEZE_S, latest + 1))
+            frozen, start = inject_freeze(flight, channel, start_s)
             is_invalid = freeze_flags(frozen)["invalid"]
             detected = frozen.index[is_invalid & (frozen.index >= start)]
-            delays.append(frozen.loc[detected[0], "flight_time_s"] - FREEZE_TEST_START_S if len(detected) else np.nan)
+            delays.append(frozen.loc[detected[0], "flight_time_s"] - start_s if len(detected) else np.nan)
         report.write(f"{channel:13s} detected {np.isfinite(delays).sum()}/{len(delays)}, "
                      f"delay {np.nanmean(delays):.0f} s")
 
@@ -367,6 +370,7 @@ def main() -> None:
     OUTPUT_DIR.mkdir(exist_ok=True)
     report = TextReport()
     df = keep_approved_flights(load_dataset(args.dataset), report)
+    save_freeze_limits(df)
     bundle, test = train(df, report)
     results, macro_f1 = evaluate(bundle, test, report)
     bundle.dataset, bundle.macro_f1 = str(args.dataset), round(float(macro_f1), 4)

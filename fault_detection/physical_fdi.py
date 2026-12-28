@@ -172,14 +172,18 @@ class LivePhysicalFDI:
 
     def step(self, t: float, temperature: float, vibration: float, current: float,
              voltage_residual: float, temperature_residual: float) -> tuple[dict[str, bool], dict[str, float]]:
-        """Returns the persistent flags and the indicator values."""
+        """
+        Returns the persistent flags and the indicator values. The value of a frozen sensor is NaN;
+        indicators that need it are then undefined and their flags keep the last known state.
+        """
         self.n_samples += 1
         self.resistance.append(-voltage_residual / max(current, 1.0))
         self.heating.append(temperature_residual)
         self.current.append(current)
         self.vibration.append(vibration)
-        self.time.append(t)
-        self.temperature.append(temperature)
+        if np.isfinite(temperature):
+            self.time.append(t)
+            self.temperature.append(temperature)
         if self.n_samples >= FIT_WINDOW_S and self.n_samples % THERMAL_FIT_INTERVAL_S == 0:
             self.t_inf = _equilibrium_temperature(np.array(self.time), np.array(self.temperature))
         if self.n_samples < MIN_SAMPLES:
@@ -190,7 +194,10 @@ class LivePhysicalFDI:
         vibration_mean = float(np.mean(self.vibration))
         exceeded = self.fdi.exceeded(resistance_rise, float(np.mean(self.heating)), current_std,
                                      vibration_mean, self.t_inf)
+        needed = {"R": resistance_rise, "T": np.mean(self.heating), "V": vibration_mean, "D": current_std}
         for flag in FLAGS:
+            if np.isnan(needed[flag]):
+                continue
             self.seconds_exceeded[flag] = self.seconds_exceeded[flag] + 1 if exceeded[flag] else 0
         indicators = {"dR_ohm": resistance_rise, "dT_inf_C": self.t_inf - self.fdi.equilibrium_mean,
                       "ripple_ratio": current_std / self.fdi.current_std,
