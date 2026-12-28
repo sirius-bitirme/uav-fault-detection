@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import chi2, norm
 
+from fault_detection.dataset import SENSORS
 from fault_detection.thermal import FIT_WINDOW_S, MAX_FIT_ERROR_C, T_LIMIT_C, fit_exponential
 
 FLAGS = ["R", "T", "V", "D"]          # resistance, thermal, vibration, current ripple
@@ -203,6 +204,26 @@ class LivePhysicalFDI:
                       "ripple_ratio": current_std / self.fdi.current_std,
                       "vibration_ratio": vibration_mean / self.fdi.vibration_mean}
         return {flag: self.seconds_exceeded[flag] >= PERSISTENCE_S for flag in FLAGS}, indicators
+
+
+def replay_with_frozen_sensors(fdi: PhysicalFDI, df: pd.DataFrame, residuals: pd.DataFrame,
+                               is_lost: np.ndarray) -> tuple[pd.DataFrame, dict[str, np.ndarray]]:
+    """
+    Indicators and flags of one recorded flight without the frozen values, second by second like in
+    flight. is_lost: (rows, sensors) in the order of SENSORS.
+    """
+    live, rows, flags = LivePhysicalFDI(fdi), [], []
+    measured = df[SENSORS].mask(is_lost)
+    deviation = residuals[["r_voltage_V", "r_temperature_C"]].mask(
+        is_lost[:, [SENSORS.index("voltage_V"), SENSORS.index("temperature_C")]])
+    for t, temperature, vibration, current, voltage_residual, temperature_residual in zip(
+            df["flight_time_s"].values, measured["temperature_C"].values, measured["vibration_g"].values,
+            measured["current_A"].values, *deviation.values.T):
+        raised, indicators = live.step(t, temperature, vibration, current, voltage_residual, temperature_residual)
+        rows.append({**indicators, "_t_inf": live.t_inf})
+        flags.append([raised[flag] for flag in FLAGS])
+    return (pd.DataFrame(rows, index=df.index, columns=[*INDICATORS, "_t_inf"]),
+            dict(zip(FLAGS, np.array(flags).T)))
 
 
 # ---------------------------------------------------------------- trend across flights

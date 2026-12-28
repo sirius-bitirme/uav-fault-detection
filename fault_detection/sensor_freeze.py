@@ -117,7 +117,55 @@ class FreezeDetector:
         return self.frozen
 
 
+def freeze_warning(freezes: list["SensorFreeze"], not_judged: list[str]) -> str:
+    """Operator text of the live monitoring and of the post-flight report; empty without a freeze."""
+    if not freezes:
+        return ""
+    text = "SENSOR FROZEN: " + ", ".join(
+        f"{'board clock' if freeze.channel == TIME_CHANNEL else freeze.channel} since second {freeze.start_s:.0f}"
+        + ("" if freeze.end_s is None else f" until second {freeze.end_s:.0f}") for freeze in freezes)
+    return f"{text}. Not judged meanwhile: {', '.join(not_judged)}" if not_judged else text
+
+
 # ---------------------------------------------------------------- recorded flights
+@dataclass
+class SensorFreeze:
+    channel: str
+    start_s: float
+    end_s: float | None = None          # first second with usable data again; None if it stayed frozen
+
+
+def frozen_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Run the live rule over one recorded flight (dataset.build_flight_frame). One boolean column per
+    sensor and one for the clock. In hindsight a sensor is marked from its first frozen reading on and
+    not only from the second the rule noticed it, until the live monitoring would use it again.
+    """
+    detector = FreezeDetector()
+    t, values = df["flight_time_s"].values, df[SENSORS].values
+    channels = [*SENSORS, TIME_CHANNEL]
+    frozen = np.zeros((len(df), len(channels)), bool)
+    latest = -np.inf
+    for i in range(len(df)):
+        for channel, since in detector.step(t[i], values[i].tolist(), is_clock_frozen=t[i] <= latest).items():
+            column = channels.index(channel)
+            frozen[i, column] = True
+            if channel != TIME_CHANNEL and not frozen[i - 1, column]:
+                frozen[:i, column] |= t[:i] >= since
+        latest = max(latest, t[i])
+    return pd.DataFrame(frozen, columns=channels, index=df.index)
+
+
+def list_freezes(t: np.ndarray, frozen: pd.DataFrame) -> list[SensorFreeze]:
+    """Every uninterrupted freeze in the result of frozen_rows(), in order of time."""
+    freezes = []
+    for channel in frozen:
+        edges = np.flatnonzero(np.diff(np.r_[False, frozen[channel].values, False]))
+        freezes += [SensorFreeze(channel, float(t[start]), float(t[end]) if end < len(t) else None)
+                    for start, end in zip(edges[::2], edges[1::2])]
+    return sorted(freezes, key=lambda freeze: freeze.start_s)
+
+
 def freeze_flags(df: pd.DataFrame, limits: dict[str, FreezeLimit] | None = None) -> pd.DataFrame:
     """Per-row flags: one per channel, one for the clock, and "invalid" for any of them."""
     limits = limits or load_freeze_limits()

@@ -5,7 +5,8 @@ Post-flight root cause report.
     python root_cause_report.py recordings      (all flights of a folder + fleet statistics)
 
 Reads recordings of generate_recording.py (t_us) and of monitor.py (t_s); only the sensor columns are
-used. Reports are written to outputs/root_cause/. The part of a flight that lies outside the training
+used. Frozen sensors are found in that data, left out of the analysis and named in the report; what the
+monitor wrote about them in the recording is not read. Reports are written to outputs/root_cause/. The part of a flight that lies outside the training
 range is not analysed, and the report says so.
 
 The indicator summary of every flight is kept in outputs/fleet_history.csv (reporting a flight again
@@ -26,6 +27,7 @@ from fault_detection.flight_analysis import (
     FlightAnalysis,
     analyze_flight,
     fleet_statistics,
+    usable_rows,
 )
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.paths import OUTPUT_DIR, RECORDINGS_DIR, ROOT_CAUSE_DIR
@@ -37,6 +39,7 @@ from fault_detection.physical_fdi import (
     TREND_WINDOW_FLIGHTS,
     analyze_trend,
 )
+from fault_detection.sensor_freeze import freeze_warning, frozen_rows, list_freezes
 
 FLEET_HISTORY_PATH = OUTPUT_DIR / "fleet_history.csv"
 
@@ -61,12 +64,16 @@ def format_report(name: str, analysis: FlightAnalysis, bundle: ModelBundle, advi
     lines = [f"=== Root cause report: {name} ==="]
     if note:
         lines.append(note)
+    if analysis.freezes:
+        lines.append(freeze_warning(analysis.freezes, [bundle.fault_names[code] for code in analysis.not_judged]))
     lines += _format_unknown(analysis)
     unconfirmed = ", ".join(f"{bundle.fault_names[code]} at {time:.0f} s"
                             for code, time in analysis.suspicions.items() if code not in analysis.onsets)
     if not analysis.onsets:
         if not analysis.unknown:
-            lines.append("No persistent fault signature found. The flight looks healthy.")
+            verdict = ("The faults that were not judged cannot be ruled out." if analysis.not_judged
+                       else "The flight looks healthy.")
+            lines.append(f"No persistent fault signature found. {verdict}")
         if unconfirmed:
             lines.append(f"\nUnconfirmed early suspicions: {unconfirmed}")
         return "\n".join(lines)
@@ -120,9 +127,15 @@ def _format_sensors(analysis: FlightAnalysis) -> list[str]:
 def _format_physical_fdi(analysis: FlightAnalysis, names: dict[int, str]) -> list[str]:
     summary = analysis.fdi_summary
     t_inf = f"{MAX_EQUILIBRIUM_C:.0f}+" if summary["T_inf_C"] >= MAX_EQUILIBRIUM_C else f"{summary['T_inf_C']:.1f}"
-    lines = [f"\nPhysical FDI (last 120 s): equivalent internal resistance rise {1000 * summary['dR_ohm']:.1f} mOhm, "
-             f"equilibrium temperature {t_inf} C, current ripple x{summary['ripple_ratio']:.2f}, "
-             f"vibration x{summary['vibration_ratio']:.2f}"]
+    texts = {"dR_ohm": f"equivalent internal resistance rise {1000 * summary['dR_ohm']:.1f} mOhm",
+             "T_inf_C": f"equilibrium temperature {t_inf} C",
+             "ripple_ratio": f"current ripple x{summary['ripple_ratio']:.2f}",
+             "vibration_ratio": f"vibration x{summary['vibration_ratio']:.2f}"}
+    if analysis.freezes:            # not measured because of a frozen sensor
+        texts = {name: text for name, text in texts.items() if np.isfinite(summary[name])}
+    if any(freeze.channel == "temperature_C" and freeze.end_s is None for freeze in analysis.freezes):
+        texts = {name: f"{text} (before the freeze)" if name == "T_inf_C" else text for name, text in texts.items()}
+    lines = [f"\nPhysical FDI (last 120 s): {', '.join(texts.values()) or 'not measured'}"]
     if analysis.first_flags:
         flags = sorted(analysis.first_flags.items(), key=lambda item: item[1])
         lines.append("  Physical flags: " + ", ".join(f"{FLAG_NAMES[flag]} at {t:.0f} s" for flag, t in flags))
@@ -219,11 +232,15 @@ def report_flight(path: Path, bundle: ModelBundle, advice: dict[int, tuple[str, 
     initial_voltage = float(df["initial_voltage_V"].iloc[0])
     duration = df["flight_time_s"].max()
     analysis, note = None, None
+    frozen = frozen_rows(df)
     if not bundle.covers_voltage(initial_voltage):
         low, high = bundle.initial_voltage_range
         text = (f"=== Root cause report: {path.name} ===\nInitial voltage {initial_voltage:.2f} V, range seen in "
                 f"training {low:.2f} - {high:.2f} V. The battery started with a charge outside the training "
                 f"range; the flight was not analysed.")
+    elif not usable_rows(frozen).any():
+        warning = freeze_warning(list_freezes(df["flight_time_s"].values, frozen), [])
+        text = f"=== Root cause report: {path.name} ===\n{warning}\nNo usable data; the flight was not analysed."
     else:
         allowed = bundle.allowed_duration(initial_voltage)
         if duration > allowed:

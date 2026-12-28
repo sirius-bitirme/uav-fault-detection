@@ -42,6 +42,7 @@ Scripts to run are in the root folder; everything they share is in the `fault_de
 ├── generate_recording.py       Generate an unlabelled flight with a chosen fault
 ├── validate_root_cause.py      Validate the model on simulated flights it has never seen
 ├── validate_sensor_freeze.py   Freeze every sensor at many moments and measure the detection delay
+├── validate_post_flight_freeze.py  Compare post-flight report and live monitoring with frozen sensors
 │
 ├── fault_detection/
 │   ├── paths.py                File locations
@@ -177,6 +178,7 @@ Residuals ─► physical FDI       ┐
 4. **Frozen sensor rule.** A channel that stops changing, or a clock that does not advance, raises `SENSOR FROZEN` with the sensor and the second it froze. How long a value must stay the same is measured per sensor on healthy flights (noise and resolution, `data/freeze_limits.json`): 7 s for the sound, 5 s for the others.
    - The warning is independent of the alarm state, so a locked red alarm does not hide it. It does not latch: it clears after 20 fresh readings, because then the sensor is used again. The event stays in the log and in the recording (`frozen_sensors`, `sensor_warning`).
    - The models continue with the remaining sensors; they are not retrained. Faults whose signature is mostly in the frozen sensor are not named meanwhile: battery without voltage, propeller without vibration, thermal stress and phase asymmetry without temperature.
+   - `root_cause_report.py` finds the freeze in the recorded sensor values with the same rule and leaves the sensor out from its first frozen second on. The report names the sensor, the second and the faults that could not be judged. `frozen_sensors`, `sensor_warning` and the `sim_` columns of the recording are not read.
    - With another data set or a real sensor, refresh the limits with `python -m fault_detection.sensor_freeze` (`train.py` does it too).
 5. **Thermal model.** Fits T(t) = T∞ − A·e^(−t/τ) to the last 180 seconds and computes the time left until the limit (`T_LIMIT_C`). Needs no training data.
 6. **Alarm state machine.** Requires persistence (5 s for yellow, 30 s for red) and uses hysteresis to clear. The Random Forest cannot raise an alarm while HI is 100. Priority: physically critical > lock > data quality > model decision.
@@ -300,7 +302,7 @@ python monitor.py --source file --file propeller.csv --speed 50     # replay a r
 
 The monitor processes one line at a time, as it arrives, and only uses sensor values. A message is printed as soon as the state changes. Every flight is saved to `recordings/flight_<date>.csv` with the raw values and all decisions. Simulated flights also store their truth in the `sim_` columns (faults, frozen sensor and second, charge, seed), so the summary at the end also works when the recording is replayed in the dashboard.
 
-A frozen sensor freezes at a random second between 30 s after take-off and 60 s before the end unless `--freeze-at` is given. `validate_sensor_freeze.py` freezes every sensor in many moments of healthy, faulty and chained flights and prints the detection delays.
+A frozen sensor freezes at a random second between 30 s after take-off and 60 s before the end unless `--freeze-at` is given. `validate_sensor_freeze.py` freezes every sensor in many moments of healthy, faulty and chained flights and prints the detection delays. `validate_post_flight_freeze.py` does the same for the post-flight report and compares it with the live result.
 
 To test without knowing the answer, create a recording with `generate_recording.py --fault random`. The truth is written to a separate `<name>_answer.txt`.
 
@@ -357,6 +359,7 @@ Locked test set: 29 flights, 23 of them with faults (15 chained). Every fault is
 | False alarms | 0 in 2.25 h, 95% upper limit ≈ 1.3/h | ≤ 1/h |
 | Thermal warning before the limit | 39 – 167 s | |
 | Frozen sensor detected after | 6 s (sound), 4 s (other channels), 1 s (clock) | |
+| Post-flight root cause with a frozen sensor (simulated) | 235 / 240 flights, same as live in 239 | |
 | HI vs time since fault start | Spearman −0.81 | negative |
 
 All three wrong names mistook thermal stress for phase asymmetry; both heat the motor. Mean HI is 100 in healthy rows, 48–83 with one fault and 10–33 with two. The most important features make physical sense: voltage residual for the battery, temperature residual for thermal stress, vibration and sound for the propeller, temperature and vibration for phase asymmetry.
@@ -371,7 +374,6 @@ All three wrong names mistook thermal stress for phase asymmetry; both heat the 
 - **Links are statistical.** Two independent faults that happen to follow each other often enough would look like a link, so learned links need an engineering review.
 - **ΔR is only an indicator.** The simulated battery fault lowers the voltage directly instead of raising the resistance, so `MIN_RESISTANCE_RISE_OHM` must be tuned on real data. The same holds for the other effect sizes and the trend limits in `physical_fdi.py`.
 - **Frozen temperature.** The temperature limit cannot protect the motor while the temperature sensor is frozen; the last thermal decision is kept.
-- **Post-flight analysis.** `root_cause_report.py` does not leave out frozen sensors yet, only the live monitoring does.
 - **Drifting sensors** are not detected directly; they may cause a mismatch warning or resemble a fault.
 - **PCMCI+** uses a simplified implementation unless tigramite is installed. The tigramite path has not been tested.
 - **1 Hz data.** Frequency features (1P band, FFT) are not possible; window mean and deviation are used instead.

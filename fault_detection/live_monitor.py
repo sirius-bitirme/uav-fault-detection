@@ -30,7 +30,7 @@ from fault_detection.dataset import INITIAL_WINDOW_S, MIN_WINDOW_ROWS, SENSORS, 
 from fault_detection.live_root_cause import LiveRootCause
 from fault_detection.model_bundle import ModelBundle
 from fault_detection.regression import RESIDUAL_COLUMNS
-from fault_detection.sensor_freeze import TIME_CHANNEL, FreezeDetector
+from fault_detection.sensor_freeze import FreezeDetector, SensorFreeze, freeze_warning
 from fault_detection.sensor_mask import SensorMask
 from fault_detection.thermal import FIT_WINDOW_S, WARNING, time_to_limit
 
@@ -156,12 +156,8 @@ class LiveMonitor:
 
     def _sensor_warning(self) -> str:
         """Operator text, independent of the alarm state; empty if every sensor is alive."""
-        if not self.freeze.frozen:
-            return ""
-        text = "SENSOR FROZEN: " + ", ".join(f"{'board clock' if channel == TIME_CHANNEL else channel} since second "
-                                              f"{since:.0f}" for channel, since in self.freeze.frozen.items())
-        faults = [self.bundle.fault_names[code] for code in self.not_judged()]
-        return f"{text}. Not judged meanwhile: {', '.join(faults)}" if faults else text
+        return freeze_warning([SensorFreeze(channel, since) for channel, since in self.freeze.frozen.items()],
+                              [self.bundle.fault_names[code] for code in self.not_judged()])
 
     def _health_index(self, residual_features: pd.DataFrame, standardized: np.ndarray) -> float:
         health_index = self.bundle.health_index
